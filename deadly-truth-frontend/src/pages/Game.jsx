@@ -1,13 +1,18 @@
 import { useState, useEffect, useEffectEvent, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { useGameSocket } from "../context/GameSocketContext";
 
 /* Os cases são blocos mutuamente exclusivos do protocolo WebSocket. */
 /* eslint-disable no-case-declarations */
 
 export default function Game() {
-    const { roomId } = useParams();
+    const { roomId } = useGameSocket();
+    return <GameRoom key={roomId} />;
+}
+
+function GameRoom() {
     const navigate = useNavigate();
-    const ws = useRef(null);
+    const { connected, status, send, subscribe } = useGameSocket();
     
     // ✅ ESTADO DO JOGO
     const [myPlayerId, setMyPlayerId] = useState(null);  // ID numérico (1, 2, 3)
@@ -18,10 +23,8 @@ export default function Game() {
     const [pistas, setPistas] = useState([]);
     const [messages, setMessages] = useState([]);
     const [messageInput, setMessageInput] = useState("");
-    const [connected, setConnected] = useState(false);
     const [gameState, setGameState] = useState("lobby");
     const [systemMessage, setSystemMessage] = useState("");
-    const [loading, setLoading] = useState(true);
     const [currentPlayerName, setCurrentPlayerName] = useState(null);
     const [turnTimeRemaining, setTurnTimeRemaining] = useState(60);
     const [gameTimeRemaining, setGameTimeRemaining] = useState(7200);
@@ -31,7 +34,6 @@ export default function Game() {
     const [isKiller, setIsKiller] = useState(false);
     const [selectedTarget, setSelectedTarget] = useState(null);
     const [showKillModal, setShowKillModal] = useState(false);
-    const [alivePlayersForKill, setAlivePlayersForKill] = useState([]);
     
     // ✅ NOVOS ESTADOS PARA O SISTEMA DE VOTACAO E ACUSACAO
     const [votingActive, setVotingActive] = useState(false);
@@ -51,6 +53,7 @@ export default function Game() {
     
     const messagesEndRef = useRef(null);
     const turnTimerRef = useRef(null);
+    const messageIdRef = useRef(0);
 
     const normalizePlayer = (player) => ({
         ...player,
@@ -86,6 +89,7 @@ export default function Game() {
         if (!message || typeof message !== "object" || typeof message.type !== "string") {
             return;
         }
+        const messageId = ++messageIdRef.current;
         switch (message.type) {
             case "hello":
                 console.log("👋 Conectado à sala", message);
@@ -115,18 +119,17 @@ export default function Game() {
                 if (message.case || message.payload?.case) {
                     setCaso(message.case || message.payload.case);
                 }
-                // ✅ Se houver current_turn no hello, definir
-                if (message.current_turn || message.current_turn_player_id || message.payload?.current_turn) {
-                    const turnId = String(message.current_turn || message.current_turn_player_id || message.payload?.current_turn || "");
-                    if (turnId) {
-                        setCurrentTurnPlayerId(turnId);
-                        console.log("🎯 Turno inicial do hello:", turnId);
-                    }
+                // O current_turn legado é um índice, não um ID de jogador.
+                if (message.current_turn_player_id) {
+                    setCurrentTurnPlayerId(String(message.current_turn_player_id));
                 }
                 break;
 
             case "game_starting":
                 console.log("⏳ Preparando partida:", message.message);
+                if (message.status === "generating_case") {
+                    setPistas([]);
+                }
                 if (message.message) {
                     setSystemMessage(message.message);
                 }
@@ -134,11 +137,9 @@ export default function Game() {
             
             case "game_start":
                 console.log("🎮 Jogo iniciado!");
+                setEndgameData(null);
                 if (message.case) {
                     setCaso(message.case);
-                }
-                if (!message.late_join) {
-                    setPistas([]);
                 }
                 if (Array.isArray(message.players)) {
                     setPlayers(normalizePlayers(message.players));
@@ -149,6 +150,9 @@ export default function Game() {
                 const currentTurnId = String(message.current_turn_player_id || "");
                 if (currentTurnId) {
                     setCurrentTurnPlayerId(currentTurnId);
+                    setCurrentPlayerName(
+                        normalizePlayers(message.players).find((player) => player.id === currentTurnId)?.name ?? null
+                    );
                     console.log("🎯 Turno atual:", currentTurnId);
                 } else {
                     console.warn("⚠️ current_turn_player_id está vazio!");
@@ -219,7 +223,7 @@ export default function Game() {
             case "player_message":
                 console.log("💬 Mensagem:", message.player || message.player_id, message.message || message.content);
                 setMessages(prev => [...prev, {
-                    id: Date.now(),
+                    id: messageId,
                     player: message.player || message.player_id || "Jogador",
                     text: message.message || message.content || "",
                     dead: message.dead || false,
@@ -233,7 +237,7 @@ export default function Game() {
                 console.log("🔍 Pista:", message.text);
                 setPistas(prev => [...prev, message.text]);
                 setMessages(prev => [...prev, {
-                    id: Date.now(),
+                    id: messageId,
                     player: "🧠 MESTRE",
                     text: message.text,
                     dead: false,
@@ -265,19 +269,13 @@ export default function Game() {
                 console.log("🔪 Você é o assassino!");
                 setIsKiller(true); // ✅ ATUALIZA ESTADO isKiller
                 setSystemMessage("🔪 VOCÊ É O ASSASSINO! Mate seus inimigos sem ser descoberto.");
-                // Atualiza lista de alvos vivos
-                const allPlayers = players.length > 0 ? players : (message.players || []);
-                const alive = normalizePlayers(allPlayers).filter(p => 
-                    p.status === "alive" && String(p.id) !== String(myPlayerId)
-                );
-                setAlivePlayersForKill(alive);
                 break;
             
             case "player_death": // ✅ TRATAR MORTE DE JOGADOR
                 console.log("💀 Jogador morto:", message.victim_name || message.victim);
                 const victimName = message.victim_name || message.victim || "Jogador";
                 setMessages(prev => [...prev, {
-                    id: Date.now(),
+                    id: messageId,
                     player: "SISTEMA",
                     text: `💀 ${victimName} foi encontrado morto!`,
                     dead: false,
@@ -290,12 +288,6 @@ export default function Game() {
                         ? { ...p, is_alive: false, status: "dead" } 
                         : p
                 ));
-                // Se for assassino, atualizar lista de alvos
-                if (isKiller) {
-                    setAlivePlayersForKill(prev => prev.filter(p => 
-                        String(p.id) !== String(message.victim_id) && p.name !== victimName && p.nickname !== victimName
-                    ));
-                }
                 // Adiciona pista se houver
                 if (message.clue) {
                     setPistas(prev => [...prev, message.clue]);
@@ -305,15 +297,7 @@ export default function Game() {
             case "players_update":
                 console.log("👥 Jogadores atualizados:", message.players);
                 if (Array.isArray(message.players)) {
-                    const normalized = normalizePlayers(message.players);
-                    setPlayers(normalized);
-                    // ✅ ATUALIZAR LISTA DE ALVOS SE FOR ASSASSINO
-                    if (isKiller) {
-                        const alive = normalized.filter(p => 
-                            p.status === "alive" && String(p.id) !== String(myPlayerId)
-                        );
-                        setAlivePlayersForKill(alive);
-                    }
+                    setPlayers(normalizePlayers(message.players));
                 }
                 if (message.message) {
                     setSystemMessage(message.message);
@@ -334,21 +318,24 @@ export default function Game() {
 
             case "snapshot":
                 setGameState(message.phase || "turn");
-                if (message.current_turn_player_id) {
-                    setCurrentTurnPlayerId(String(message.current_turn_player_id));
+                setVotingActive(message.phase === "voting");
+                if (message.current_turn_player_id !== undefined) {
+                    setCurrentTurnPlayerId(String(message.current_turn_player_id ?? ""));
                 }
                 if (Array.isArray(message.players)) {
                     setPlayers(normalizePlayers(message.players));
                 }
-                if (message.active_accusation) {
+                if (message.active_accusation !== undefined) {
                     setActiveAccusation(message.active_accusation);
+                    setAccusedPlayerName(String(message.active_accusation?.accused_id ?? ""));
+                    setAccuserPlayerName(String(message.active_accusation?.accuser_id ?? ""));
                 }
-                if (message.active_interrogation) {
-                    setActiveInterrogation({
+                if (message.active_interrogation !== undefined) {
+                    setActiveInterrogation(message.active_interrogation ? {
                         interrogator: message.active_interrogation.interrogator_id,
                         target: message.active_interrogation.target_id,
                         question: message.active_interrogation.question,
-                    });
+                    } : null);
                 }
                 break;
 
@@ -462,6 +449,7 @@ export default function Game() {
 
             case "game_end":
                 console.log("🏆 Fim de jogo:", message.winner_name, message.reason);
+                setIsKiller(false);
                 setGameState("ended");
                 setVotingActive(false);
                 setEndgameData({
@@ -485,46 +473,26 @@ export default function Game() {
         }
     });
 
-    // Mantém uma única conexão por sala, mas o handler sempre enxerga o estado
-    // React mais recente (IDs, jogadores, papel do assassino e fase atual).
     useEffect(() => {
-        const token = localStorage.getItem("jwt_token") || localStorage.getItem("token");
-        if (!token) {
-            navigate("/login");
-            return undefined;
-        }
-
-        const apiUrl = import.meta.env.VITE_API_URL || "https://deadlytruth-backend-production.up.railway.app";
-        const wsUrl = apiUrl.replace(/^http/, "ws");
-        const socket = new WebSocket(`${wsUrl}/ws/${roomId}?token=${encodeURIComponent(token)}`);
-        ws.current = socket;
-
-        socket.onopen = () => {
-            setConnected(true);
-            setLoading(false);
-        };
-        socket.onmessage = (event) => {
+        return subscribe("game", (message) => {
             try {
-                handleWebSocketMessage(JSON.parse(event.data));
+                handleWebSocketMessage(message);
             } catch (error) {
                 console.error("Erro ao processar mensagem WebSocket:", error);
             }
-        };
-        socket.onerror = () => setSystemMessage("Não foi possível conectar ao servidor.");
-        socket.onclose = () => {
-            setConnected(false);
-            if (ws.current === socket) ws.current = null;
-        };
-
-        return () => {
-            socket.close();
-            if (ws.current === socket) ws.current = null;
-        };
-    }, [roomId, navigate]);
+        });
+    }, [subscribe]);
     
     const isMyTurn = Boolean(myPlayerId && currentTurnPlayerId && String(myPlayerId) === String(currentTurnPlayerId));
     const playerStatus = players.find((p) => String(p.id) === String(myPlayerId))?.status || "alive";
+    const alivePlayersForKill = players.filter((p) => p.status === "alive" && p.id !== myPlayerId);
     const actionsLocked = gameState === "ended" || Boolean(endgameData);
+
+    const sendCommand = (command) => {
+        if (send(command)) return true;
+        setSystemMessage("❌ Não conectado ao servidor");
+        return false;
+    };
     
     console.log("🔍 DEBUG:", {
         myPlayerId,
@@ -551,17 +519,11 @@ export default function Game() {
             return;
         }
         
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) {
-            setSystemMessage("❌ Não conectado ao servidor");
-            return;
-        }
-        
-        // ✅ Enviar para o backend
-        ws.current.send(JSON.stringify({
+        if (!sendCommand({
             type: "message",
             text: messageInput,
             player_id: myPlayerId
-        }));
+        })) return;
         
         setMessageInput("");
         console.log("✅ Mensagem enviada");
@@ -570,11 +532,7 @@ export default function Game() {
     // ✅ PASSAR A VEZ
     const handlePassTurn = () => {
         if (!isMyTurn || gameState !== "turn" || actionsLocked) return;
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) return;
-        
-        ws.current.send(JSON.stringify({
-            type: "pass_turn"
-        }));
+        if (!sendCommand({ type: "pass_turn" })) return;
         setSystemMessage("⏭️ Você passou a vez!");
     };
 
@@ -596,16 +554,11 @@ export default function Game() {
             return;
         }
         
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) {
-            setSystemMessage("❌ Não conectado ao servidor");
-            return;
-        }
-        
-        ws.current.send(JSON.stringify({
+        if (!sendCommand({
             type: "interrogar",
             target: interrogatedTarget,
             question: questionInput.trim()
-        }));
+        })) return;
         
         setShowInterrogateModal(false);
         setInterrogatedTarget(null);
@@ -620,22 +573,16 @@ export default function Game() {
             return;
         }
         
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) {
-            setSystemMessage("❌ Não conectado ao servidor");
-            return;
-        }
-        
-        ws.current.send(JSON.stringify({
+        if (!sendCommand({
             type: "resposta_interrogatorio",
             message: interrogationResponseInput.trim()
-        }));
+        })) return;
         
         setInterrogationResponseInput("");
         setSystemMessage("✅ Sua defesa foi enviada!");
     };
 
     const handleLeave = () => {
-        if (ws.current) ws.current.close();
         navigate("/lobby");
     };
 
@@ -661,16 +608,11 @@ export default function Game() {
     const confirmKill = () => {
         console.log("🔪 Confirmando morte de:", selectedTarget);
         
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) {
-            setSystemMessage("❌ Não conectado ao servidor");
-            return;
-        }
-        
-        ws.current.send(JSON.stringify({
+        if (!sendCommand({
             type: "kill",
             target_id: selectedTarget,
             player_id: myPlayerId // O assassino
-        }));
+        })) return;
         
         setShowKillModal(false); // Fecha o modal
         setSelectedTarget(null);
@@ -686,15 +628,10 @@ export default function Game() {
             return;
         }
         
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) {
-            setSystemMessage("❌ Não conectado ao servidor");
-            return;
-        }
-        
-        ws.current.send(JSON.stringify({
+        if (!sendCommand({
             type: "acusar",
             target: targetId
-        }));
+        })) return;
         
         setSystemMessage(`⚖️ Você acusou ${targetId}!`);
     };
@@ -708,15 +645,10 @@ export default function Game() {
             return;
         }
         
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) {
-            setSystemMessage("❌ Não conectado ao servidor");
-            return;
-        }
-        
-        ws.current.send(JSON.stringify({
+        if (!sendCommand({
             type: "voto",
             vote: voteValue // "culpado" ou "inocente"
-        }));
+        })) return;
         
         setHasVoted(true);
         setSystemMessage(`🗳️ Você votou: ${voteValue}`);
@@ -727,19 +659,15 @@ export default function Game() {
             setSystemMessage("⚠️ A defesa não pode ser vazia.");
             return;
         }
-        if (!ws.current || ws.current.readyState !== WebSocket.OPEN) {
-            setSystemMessage("❌ Não conectado ao servidor");
-            return;
-        }
-        ws.current.send(JSON.stringify({
+        if (!sendCommand({
             type: "defesa_acusacao",
             message: defenseInput.trim()
-        }));
+        })) return;
         setDefenseInput("");
         setSystemMessage("✅ Defesa enviada.");
     };
 
-    if (loading) {
+    if (!myPlayerId && (status === "connecting" || status === "reconnecting")) {
         return (
             <div className="min-h-screen bg-charcoalBlack flex items-center justify-center">
                 <div className="text-center">

@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { useGameSocket } from "../context/GameSocketContext";
 
 export default function Lobby() {
   const { logout, user, updateNickname } = useAuth();
@@ -12,9 +13,7 @@ export default function Lobby() {
     { id: "1", name: user?.nickname || user?.email?.split('@')[0] || "Você", numeric_id: 1, status: "alive", role: "Detective", isBot: false, is_bot: false },
   ]);
   
-  const ws = useRef(null);
-  const [connected, setConnected] = useState(false);
-  const [roomId] = useState("sala-geral"); // ID da sala
+  const { roomId, connected, status, send, subscribe } = useGameSocket();
   
   const [messages, setMessages] = useState([
     { id: 1, user: "Sistema", text: "Bem-vindo ao lobby! Aguardando jogadores...", time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), system: true }
@@ -42,31 +41,9 @@ export default function Lobby() {
     }
   };
 
-  // Conecta ao WebSocket ao entrar no lobby
   useEffect(() => {
-    const apiUrl = import.meta.env.VITE_API_URL || "https://deadlytruth-backend-production.up.railway.app";
-    // Converte HTTP(S) para WS(S) corretamente
-    let wsUrl = apiUrl.replace(/^https/, 'wss').replace(/^http/, 'ws');
-    const token = localStorage.getItem('jwt_token');
-    
-    const wsEndpoint = `${wsUrl}/ws/${roomId}?token=${token}`;
-    console.log("🔌 Conectando ao WebSocket:", wsEndpoint);
-    
-    const websocket = new WebSocket(wsEndpoint);
-    
-    websocket.onopen = () => {
-      console.log("✅ Conectado ao WebSocket com sucesso!");
-      setConnected(true);
-    };
-    
-    websocket.onmessage = (event) => {
+    return subscribe("lobby", (data) => {
       try {
-        const data = JSON.parse(event.data);
-        if (!data || typeof data !== "object" || typeof data.type !== "string") {
-          return;
-        }
-        console.log("📨 Mensagem recebida:", data);
-
         const formatLobbyPlayers = (list) =>
           list.map((p, idx) => ({
             id: String(p.id ?? idx + 1),
@@ -82,7 +59,7 @@ export default function Lobby() {
           case "game_start":
             // Jogo começou! Navega para a tela do jogo
             console.log("🎮 Jogo iniciado! Navegando para /game/", roomId);
-            navigate(`/game/${roomId}`);
+            navigate(`/game/${encodeURIComponent(roomId)}`);
             break;
 
           case "game_starting":
@@ -162,33 +139,10 @@ export default function Lobby() {
             break;
         }
       } catch (e) {
-        console.error("❌ Erro ao processar mensagem:", e, event.data);
+        console.error("❌ Erro ao processar mensagem:", e);
       }
-    };
-    
-    websocket.onerror = (error) => {
-      console.error("❌ Erro no WebSocket:", error);
-      console.error("🔍 URL tentada:", wsEndpoint);
-      setConnected(false);
-    };
-    
-    websocket.onclose = (event) => {
-      console.log("🔌 Desconectado do WebSocket", {
-        code: event.code,
-        reason: event.reason,
-        wasClean: event.wasClean
-      });
-      setConnected(false);
-    };
-    
-    ws.current = websocket;
-    
-    return () => {
-      if (websocket.readyState === WebSocket.OPEN) {
-        websocket.close();
-      }
-    };
-  }, [roomId, navigate]);
+    });
+  }, [roomId, navigate, subscribe]);
 
   const sendMessage = () => {
     if (newMessage.trim()) {
@@ -203,20 +157,8 @@ export default function Lobby() {
   };
 
   const handleStartGame = () => {
-    console.log("🎮 handleStartGame chamado", {
-      ws: !!ws.current,
-      connected,
-      playersCount: players.length,
-      wsReadyState: ws.current?.readyState
-    });
-    
-    if (!ws.current) {
-      alert("❌ WebSocket não inicializado. Recarregue a página.");
-      return;
-    }
-    
-    if (ws.current.readyState !== WebSocket.OPEN) {
-      alert(`❌ WebSocket não conectado (estado: ${ws.current.readyState}). Aguarde a conexão ou recarregue a página.`);
+    if (!connected) {
+      alert("❌ WebSocket não conectado. Aguarde a conexão ou recarregue a página.");
       return;
     }
     
@@ -237,14 +179,8 @@ export default function Lobby() {
       }))
     };
     
-    console.log("🎮 Enviando comando para iniciar jogo:", startMessage);
-    
-    try {
-      ws.current.send(JSON.stringify(startMessage));
-      console.log("✅ Mensagem 'start' enviada com sucesso!");
-    } catch (error) {
-      console.error("❌ Erro ao enviar mensagem:", error);
-      alert(`Erro ao iniciar partida: ${error.message}`);
+    if (!send(startMessage)) {
+      alert("❌ Não foi possível enviar o comando para iniciar a partida.");
     }
   };
 
@@ -475,7 +411,7 @@ export default function Lobby() {
                   className="w-full px-8 py-3 bg-gradient-to-r from-primaryRed to-lightRed hover:from-accentRed hover:to-lightRed text-white font-medium tracking-wider uppercase text-sm rounded-lg transition-all duration-300 shadow-lg shadow-primaryRed/50 hover:shadow-accentRed/70 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed font-roboto" 
                   disabled={players.length < 3 || !connected}
                 >
-                  {connected ? "Iniciar Partida" : "Conectando..."}
+                  {connected ? "Iniciar Partida" : status === "offline" ? "Desconectado" : "Conectando..."}
                 </button>
               </div>
             </div>
