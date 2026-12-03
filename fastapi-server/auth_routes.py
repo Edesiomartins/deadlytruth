@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -5,6 +6,8 @@ from database import SessionLocal
 from models import User
 from schemas import UserCreate, UserOut, UserUpdate, Token
 from auth_utils import create_access_token, get_password_hash, verify_password, decode_access_token
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -35,7 +38,7 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
                 # Se a coluna nickname não existir, ignora a verificação
                 error_str = str(e).lower()
                 if "nickname" in error_str or "column" in error_str or "does not exist" in error_str:
-                    print("⚠️ Coluna nickname não existe ainda, pulando verificação")
+                    logger.warning("Coluna nickname não existe ainda; pulando verificação")
                 else:
                     raise
 
@@ -50,7 +53,7 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
             )
         except Exception as e:
             # Se falhar por causa da coluna nickname, cria sem ela
-            print(f"⚠️ Erro ao criar com nickname, tentando sem: {e}")
+            logger.warning("Erro ao criar com nickname, tentando sem: %s", e)
             db_user = User(
                 email=user.email, 
                 hashed_password=hashed_password
@@ -68,7 +71,7 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"❌ Erro no registro: {e}")
+        logger.exception("Erro no registro: %s", e)
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Erro ao criar usuário: {str(e)}")

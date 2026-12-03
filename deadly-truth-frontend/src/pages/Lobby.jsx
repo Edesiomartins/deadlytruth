@@ -1,18 +1,18 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 export default function Lobby() {
   const { logout, user, updateNickname } = useAuth();
   const navigate = useNavigate();
-  const [showNicknameModal, setShowNicknameModal] = useState(false);
+  const [showNicknameModal, setShowNicknameModal] = useState(() => Boolean(user && !user.nickname));
   const [nicknameInput, setNicknameInput] = useState("");
   
   const [players, setPlayers] = useState([
     { id: "1", name: user?.nickname || user?.email?.split('@')[0] || "Você", numeric_id: 1, status: "alive", role: "Detective", isBot: false, is_bot: false },
   ]);
   
-  const [ws, setWs] = useState(null);
+  const ws = useRef(null);
   const [connected, setConnected] = useState(false);
   const [roomId] = useState("sala-geral"); // ID da sala
   
@@ -21,13 +21,6 @@ export default function Lobby() {
   ]);
   
   const [newMessage, setNewMessage] = useState("");
-
-  // Verifica se o usuário tem nickname ao entrar no lobby
-  useEffect(() => {
-    if (user && !user.nickname) {
-      setShowNicknameModal(true);
-    }
-  }, [user]);
 
   // Função para salvar nickname
   const handleSaveNickname = async () => {
@@ -177,7 +170,7 @@ export default function Lobby() {
       setConnected(false);
     };
     
-    setWs(websocket);
+    ws.current = websocket;
     
     return () => {
       if (websocket.readyState === WebSocket.OPEN) {
@@ -200,19 +193,19 @@ export default function Lobby() {
 
   const handleStartGame = () => {
     console.log("🎮 handleStartGame chamado", {
-      ws: !!ws,
+      ws: !!ws.current,
       connected,
       playersCount: players.length,
-      wsReadyState: ws?.readyState
+      wsReadyState: ws.current?.readyState
     });
     
-    if (!ws) {
+    if (!ws.current) {
       alert("❌ WebSocket não inicializado. Recarregue a página.");
       return;
     }
     
-    if (ws.readyState !== WebSocket.OPEN) {
-      alert(`❌ WebSocket não conectado (estado: ${ws.readyState}). Aguarde a conexão ou recarregue a página.`);
+    if (ws.current.readyState !== WebSocket.OPEN) {
+      alert(`❌ WebSocket não conectado (estado: ${ws.current.readyState}). Aguarde a conexão ou recarregue a página.`);
       return;
     }
     
@@ -236,7 +229,7 @@ export default function Lobby() {
     console.log("🎮 Enviando comando para iniciar jogo:", startMessage);
     
     try {
-      ws.send(JSON.stringify(startMessage));
+      ws.current.send(JSON.stringify(startMessage));
       console.log("✅ Mensagem 'start' enviada com sucesso!");
     } catch (error) {
       console.error("❌ Erro ao enviar mensagem:", error);

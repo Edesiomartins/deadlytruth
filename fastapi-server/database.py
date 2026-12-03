@@ -1,6 +1,9 @@
 import os
+import logging
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
+
+logger = logging.getLogger(__name__)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -34,13 +37,13 @@ def init_db() -> None:
             columns = [col['name'] for col in inspector.get_columns('users')]
             
             if 'nickname' not in columns:
-                print("🔄 Adicionando coluna 'nickname' à tabela 'users'...")
+                logger.info("Adicionando coluna 'nickname' à tabela 'users'")
                 with engine.connect() as conn:
                     if DATABASE_URL.startswith('sqlite'):
                         conn.execute(text("ALTER TABLE users ADD COLUMN nickname VARCHAR(50)"))
                     else:
                         conn.execute(text("ALTER TABLE users ADD COLUMN nickname VARCHAR(50)"))
                     conn.commit()
-                print("✅ Coluna 'nickname' adicionada com sucesso!")
+                logger.info("Coluna 'nickname' adicionada com sucesso")
     except Exception as e:
-        print(f"⚠️ Erro ao verificar/adicionar coluna nickname: {e}")
+        logger.warning("Erro ao verificar/adicionar coluna nickname: %s", e)

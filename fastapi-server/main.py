@@ -158,10 +158,9 @@ env_path = Path(__file__).parent / ".env"
 # Carrega primeiro do .env se existir (desenvolvimento local)
 if env_path.exists():
     load_dotenv(env_path, override=True)
-    print("✅ .env carregado localmente")
-    print(f"📁 Caminho do .env: {env_path}")
+    logger.info(".env carregado localmente: %s", env_path)
 else:
-    print("ℹ️ Arquivo .env não encontrado (normal no Railway)")
+    logger.info("Arquivo .env não encontrado; usando variáveis do ambiente")
 
 # IMPORTANTE: No Railway, as variáveis vêm diretamente do ambiente do sistema
 # Não precisa de load_dotenv() para variáveis do Railway
@@ -199,7 +198,7 @@ def on_startup():
 allowed_origins_env = os.getenv("ALLOWED_ORIGINS", "")
 if allowed_origins_env:
     allowed_origins = [origin.strip() for origin in allowed_origins_env.split(",")]
-    print(f"🌐 CORS: Usando origens da variável ALLOWED_ORIGINS: {allowed_origins}")
+    logger.info("CORS: usando origens de ALLOWED_ORIGINS: %s", allowed_origins)
 else:
     allowed_origins = [
         "https://deadlytruth-frontend-production.up.railway.app",
@@ -207,7 +206,7 @@ else:
         "http://localhost:5173",
         "http://localhost:3000",
     ]
-    print(f"🌐 CORS: Usando origens padrão: {allowed_origins}")
+    logger.info("CORS: usando origens padrão: %s", allowed_origins)
 
 app.add_middleware(
     CORSMiddleware,
@@ -256,6 +255,7 @@ ROOMS = {}  # {room_id: {"case": {...}, "chat": [...], "nivel": "...", "players"
 CONNECTIONS = {}  # {room_id: [WebSocket, ...]}
 GAME_EVENTS = {}  # {room_id: {"player_action_event": asyncio.Event, "current_player": int}}
 CONNECTION_PLAYERS = {}  # {room_id: {id(websocket): {"id": str, "name": str}}}
+GAME_TASKS = {}  # {room_id: asyncio.Task}; impede loops concorrentes na mesma sala
 
 VALID_PHASES = {
     "lobby",
@@ -299,7 +299,7 @@ def ai_generate(prompt: str, system: str = None) -> str:
     
     try:
         model = os.getenv("OPENROUTER_PRIMARY_MODEL", OPENROUTER_DEFAULT_PRIMARY_MODEL)
-        print(f"🤖 Usando OpenRouter (modelo: {model})...")
+        logger.info("Usando OpenRouter (modelo: %s)", model)
         client = get_openrouter_client()
         completion = client.chat.completions.create(
             model=model,
@@ -311,7 +311,7 @@ def ai_generate(prompt: str, system: str = None) -> str:
     except ValueError as e:
         return f"Erro de configuração (openrouter): {str(e)}"
     except Exception as e:
-        print(f"❌ Erro ao chamar OPENROUTER API: {e}")
+        logger.exception("Erro ao chamar OpenRouter API: %s", e)
         return f"Erro ao gerar resposta com openrouter: {str(e)}"
 
 
@@ -813,7 +813,7 @@ def extract_json_from_string(text, validate_with_pydantic=None):
             try:
                 # Se parsed não for dict, tenta converter
                 if not isinstance(parsed, dict):
-                    print(f"⚠️ parsed não é dict, tipo: {type(parsed)}")
+                    logger.warning("parsed não é dict, tipo=%s", type(parsed))
                     if isinstance(parsed, str):
                         parsed = json.loads(parsed)
                     else:
@@ -823,11 +823,11 @@ def extract_json_from_string(text, validate_with_pydantic=None):
                 result = validated.model_dump()
                 # Garante que o resultado seja um dict
                 if not isinstance(result, dict):
-                    print(f"⚠️ Resultado da validação não é dict, tipo: {type(result)}")
+                    logger.warning("Resultado da validação não é dict, tipo=%s", type(result))
                     return parsed
                 return result
             except Exception as e:
-                print(f"⚠️ Validação Pydantic falhou: {e}, usando dados brutos")
+                logger.warning("Validação Pydantic falhou; usando dados brutos: %s", e)
                 # Garante que parsed seja um dict
                 if not isinstance(parsed, dict):
                     if isinstance(parsed, str):
@@ -851,7 +851,7 @@ def extract_json_from_string(text, validate_with_pydantic=None):
         
         return parsed
     except (json.JSONDecodeError, ValueError) as e:
-        print(f"⚠️ Erro ao extrair JSON: {e}")
+        logger.warning("Erro ao extrair JSON: %s", e)
         # Se falhar, retornar estrutura básica
         return {
             "case_id": "ERRO",
@@ -880,7 +880,7 @@ def parse_interrogation_response(response_text):
             }
         return parsed
     except Exception as e:
-        print(f"⚠️ Erro ao processar resposta de interrogatório: {e}")
+        logger.warning("Erro ao processar resposta de interrogatório: %s", e)
         return {
             "suspeito": "Desconhecido",
             "resposta": response_text[:500],
@@ -1147,7 +1147,7 @@ async def ask_interrogation(room_id: str, req: InterrogationRequest):
             }
             await ws.send_text(json.dumps(ws_data))
         except Exception as e:
-            print(f"Failed to send to WebSocket: {e}")
+            logger.warning("Falha ao enviar para WebSocket: %s", e)
     
     return entry
 
@@ -1160,7 +1160,7 @@ async def broadcast(room_id: str, message: dict):
         try:
             await ws.send_text(json.dumps(message))
         except Exception as e:
-            print(f"Failed to send to WebSocket: {e}")
+            logger.warning("Falha ao enviar para WebSocket: %s", e)
 
 
 # ======== Sanitização de dados (anticheat) ========
@@ -1384,7 +1384,7 @@ Responda APENAS com a pista, sem explicações adicionais:"""
         
         return clue
     except Exception as e:
-        print(f"❌ Erro ao gerar pista do assassinato: {e}")
+        logger.exception("Erro ao gerar pista do assassinato: %s", e)
         return f"Pista encontrada: Vestígios de luta foram encontrados na cena do crime."
 
 
@@ -2267,7 +2267,7 @@ async def game_loop(room_id: str):
     import uuid
     case_id_unique = f"CASE-{uuid.uuid4().hex[:8].upper()}"
     
-    print(f"🎲 Gerando caso: {cenario_escolhido} - {nivel_escolhido} (ID: {case_id_unique})")
+    logger.info("Gerando caso: %s - %s (ID: %s)", cenario_escolhido, nivel_escolhido, case_id_unique)
     
     prompt_dinamico = CREATE_CASE_TEMPLATE.format(
         cenario=cenario_escolhido,
@@ -2277,12 +2277,11 @@ async def game_loop(room_id: str):
     
     active_provider = get_active_ai_provider()
     # Usa o provedor principal ativo para gerar o caso
-    print(f"🔄 Iniciando geração de caso pelo MOTOR MESTRE ({active_provider})...")
-    print(f"   Prompt: {prompt_dinamico[:200]}...")
-    print(f"   Room ID: {room_id}")
-    print(f"   Cenário: {cenario_escolhido}")
-    print(f"   Nível: {nivel_escolhido}")
-    print(f"   Número de jogadores: {num_jogadores}")
+    logger.info(
+        "Iniciando Motor Mestre (%s): room=%s cenario=%s nivel=%s jogadores=%s prompt=%s...",
+        active_provider, room_id, cenario_escolhido, nivel_escolhido,
+        num_jogadores, prompt_dinamico[:200],
+    )
     
     try:
         # Chama o motor mestre para gerar o caso
@@ -2326,10 +2325,7 @@ async def game_loop(room_id: str):
             case_data = extract_json_from_string(str(case_json), validate_with_pydantic=CaseData)
         
     except Exception as e:
-        print(f"❌ Erro ao chamar generate_case (Motor Mestre): {e}")
-        print(f"   Tipo do erro: {type(e).__name__}")
-        import traceback
-        traceback.print_exc()
+        logger.exception("Erro ao chamar generate_case (Motor Mestre): %s", e)
         
         logger.warning(
             f"⚠️ Falha ao gerar caso com provedor ativo={active_provider}. "
@@ -2398,11 +2394,11 @@ async def game_loop(room_id: str):
                         frases_importantes.append(pista_extraida)
                         add_clue(room_id, pista_extraida)
         
-        print(f"🔍 {len(frases_importantes)} pistas extraídas automaticamente do caso")
+        logger.info("%s pistas extraídas automaticamente do caso", len(frases_importantes))
         
         # Garante que case_data seja um dict
         if not isinstance(case_data, dict):
-            print(f"⚠️ case_data não é dict, convertendo... Tipo: {type(case_data)}")
+            logger.warning("case_data não é dict; convertendo tipo=%s", type(case_data))
             if isinstance(case_data, str):
                 try:
                     case_data = json.loads(case_data)
@@ -2429,12 +2425,10 @@ async def game_loop(room_id: str):
         if "evidencias" not in case_data:
             case_data["evidencias"] = case_data.get("evidencias", [])
             
-        print(f"✅ Caso gerado com sucesso: {case_data.get('case_id')}")
-        print(f"   Descrição: {case_data.get('descricao', '')[:100]}...")
+        logger.info("Caso gerado com sucesso: %s - %s...", case_data.get("case_id"), case_data.get("descricao", "")[:100])
         
     except Exception as e:
-        print(f"❌ Erro ao processar caso: {e}")
-        print(f"   case_json (primeiros 500 chars): {case_json[:500]}")
+        logger.exception("Erro ao processar caso: %s; resposta=%s", e, case_json[:500])
         # Cria um caso de fallback
         case_data = {
             "case_id": case_id_unique,
@@ -2463,7 +2457,7 @@ async def game_loop(room_id: str):
     })
     
     # Log para debug
-    print(f"📤 Mensagem 'caso' enviada (tipo: caso, text: JSON string)")
+    logger.info("Mensagem 'caso' enviada")
     
     # Adiciona evidências iniciais ao game_state, propaga para bots e envia como pistas
     evidencias = case_data.get("evidencias", [])
@@ -2490,13 +2484,13 @@ async def game_loop(room_id: str):
 
     # Validação final: garante que case_data seja um dict válido antes de enviar
     if not isinstance(case_data, dict):
-        print(f"⚠️ case_data não é dict antes de enviar, tipo: {type(case_data)}")
+        logger.warning("case_data não é dict antes de enviar, tipo=%s", type(case_data))
         if isinstance(case_data, str):
             try:
                 case_data = json.loads(case_data)
-                print(f"✅ case_data convertido de string para dict")
+                logger.info("case_data convertido de string para dict")
             except Exception as e:
-                print(f"⚠️ Erro ao converter: {e}")
+                logger.warning("Erro ao converter case_data: %s", e)
                 case_data = {"descricao": case_data[:500]}
         else:
             case_data = {
@@ -2509,8 +2503,7 @@ async def game_loop(room_id: str):
                 "evidencias": []
             }
     
-    print(f"📤 Enviando caso para jogadores (case_id: {case_data.get('case_id')})")
-    print(f"   Tipo: {type(case_data)}, Keys: {list(case_data.keys())[:5] if isinstance(case_data, dict) else 'N/A'}...")
+    logger.info("Enviando caso para jogadores: case_id=%s tipo=%s", case_data.get("case_id"), type(case_data))
 
     # ✅ CORREÇÃO: Garantir que case_data seja um dict Python antes de enviar
     if not isinstance(case_data, dict):
@@ -2982,7 +2975,16 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     # ✅ AGORA iniciar o jogo
                     try:
                         logger.info(f"🎮 Iniciando game_loop para sala {room_id}")
-                        asyncio.create_task(game_loop(room_id))
+                        current_task = GAME_TASKS.get(room_id)
+                        if current_task and not current_task.done():
+                            await websocket.send_json({
+                                "type": "error",
+                                "message": "Uma partida já está iniciando ou em andamento nesta sala.",
+                            })
+                            continue
+                        game_task = asyncio.create_task(game_loop(room_id))
+                        GAME_TASKS[room_id] = game_task
+                        game_task.add_done_callback(lambda _task, rid=room_id: GAME_TASKS.pop(rid, None))
                         logger.info(f"✅ Task game_loop criada com sucesso para sala {room_id}")
                     except Exception as e:
                         logger.exception(f"❌ Erro crítico ao iniciar game_loop para sala {room_id}: {e}")
@@ -3201,7 +3203,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     if room_id and room_id in ROOMS:
                         add_chat_message(room_id, sender_label, message_text)
                     else:
-                        print(f"⚠️ room_id inválido ao adicionar mensagem: {room_id}")
+                        logger.warning("room_id inválido ao adicionar mensagem: %s", room_id)
                     
                     # Verifica se o jogador está morto
                     is_dead = bool(actor_player and actor_player.get("status") == "dead")
@@ -3288,7 +3290,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                                         "ai_model": ai_meta.get("model")
                                     })
                                 except Exception as e:
-                                    print(f"❌ Erro ao gerar resposta do bot {bot_name}: {e}")
+                                    logger.exception("Erro ao gerar resposta do bot %s: %s", bot_name, e)
             except Exception as e:
                 # Se for texto puro, encapsula no padrão
                 if user_nickname:
@@ -3326,6 +3328,15 @@ async def ws_room(websocket: WebSocket, room_id: str):
                         p["disconnect_time"] = time.time()
                         p["status"] = p.get("status", "alive")  # Mantém status (alive/dead)
                         break
+
+            # A navegação Lobby -> Game troca de componente e, portanto, de
+            # WebSocket. Damos uma pequena janela para a nova conexão assumir
+            # antes de anunciar abandono ou consumir o turno do jogador.
+            if room.get("game_active") and disconnected_player:
+                await asyncio.sleep(1)
+                if disconnected_player.get("is_connected"):
+                    logger.info("Reconexão de %s concluída durante o handoff", player_identifier)
+                    return
             
             # Se for o turno dele, passa para o próximo
             current_turn_id = get_current_turn(room_id)
@@ -3351,13 +3362,14 @@ async def ws_room(websocket: WebSocket, room_id: str):
             
             # Envia lista atualizada de jogadores
             await broadcast_players(room_id)
-        if not CONNECTIONS[room_id]:  # Remove sala vazia
+        if not CONNECTIONS.get(room_id) and not room.get("game_active"):
+            # Limpa apenas lobbies inativos. Durante a troca Lobby -> Game há um
+            # pequeno intervalo sem sockets que não pode encerrar a partida.
             del CONNECTIONS[room_id]
             if room_id in GAME_EVENTS:
                 del GAME_EVENTS[room_id]
             if room_id in CONNECTION_PLAYERS:
                 del CONNECTION_PLAYERS[room_id]
-            room["game_active"] = False
 
 
 if __name__ == "__main__":

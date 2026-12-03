@@ -1,5 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useEffectEvent, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+
+/* Os cases são blocos mutuamente exclusivos do protocolo WebSocket. */
+/* eslint-disable no-case-declarations */
 
 export default function Game() {
     const { roomId } = useParams();
@@ -15,7 +18,7 @@ export default function Game() {
     const [pistas, setPistas] = useState([]);
     const [messages, setMessages] = useState([]);
     const [messageInput, setMessageInput] = useState("");
-    const [gameActive, setGameActive] = useState(false);
+    const [connected, setConnected] = useState(false);
     const [gameState, setGameState] = useState("lobby");
     const [systemMessage, setSystemMessage] = useState("");
     const [loading, setLoading] = useState(true);
@@ -23,8 +26,6 @@ export default function Game() {
     const [turnTimeRemaining, setTurnTimeRemaining] = useState(60);
     const [gameTimeRemaining, setGameTimeRemaining] = useState(7200);
     const [gameElapsedTime, setGameElapsedTime] = useState(0);
-    const [canEndGame, setCanEndGame] = useState(false);
-    const [playerStatus, setPlayerStatus] = useState("alive");
     
     // ✅ NOVOS ESTADOS PARA O SISTEMA DE ASSASSINATO
     const [isKiller, setIsKiller] = useState(false);
@@ -34,14 +35,12 @@ export default function Game() {
     
     // ✅ NOVOS ESTADOS PARA O SISTEMA DE VOTACAO E ACUSACAO
     const [votingActive, setVotingActive] = useState(false);
-    const [accusedPlayerId, setAccusedPlayerId] = useState(null);
     const [accusedPlayerName, setAccusedPlayerName] = useState("");
     const [accuserPlayerName, setAccuserPlayerName] = useState("");
     const [hasVoted, setHasVoted] = useState(false);
     const [endgameData, setEndgameData] = useState(null);
     const [activeAccusation, setActiveAccusation] = useState(null);
     const [defenseInput, setDefenseInput] = useState("");
-    const [votingResult, setVotingResult] = useState(null);
     
     // ✅ NOVOS ESTADOS PARA O SISTEMA DE INTERROGATORIO
     const [showInterrogateModal, setShowInterrogateModal] = useState(false);
@@ -52,7 +51,6 @@ export default function Game() {
     
     const messagesEndRef = useRef(null);
     const turnTimerRef = useRef(null);
-    const gameTimerRef = useRef(null);
 
     const normalizePlayer = (player) => ({
         ...player,
@@ -76,9 +74,6 @@ export default function Game() {
             if (turnTimerRef.current) {
                 clearInterval(turnTimerRef.current);
             }
-            if (gameTimerRef.current) {
-                clearInterval(gameTimerRef.current);
-            }
         };
     }, []);
 
@@ -86,60 +81,8 @@ export default function Game() {
         scrollToBottom();
     }, [messages]);
 
-    useEffect(() => {
-        if (!myPlayerId || !players.length) return;
-        const me = players.find((p) => String(p.id) === String(myPlayerId));
-        if (me?.status) {
-            setPlayerStatus(me.status);
-        }
-    }, [players, myPlayerId]);
-    
-    // ✅ CONECTAR AO WEBSOCKET
-    useEffect(() => {
-        const token = localStorage.getItem("jwt_token") || localStorage.getItem("token");
-        
-        if (!token) {
-            navigate("/login");
-            return;
-        }
-        
-        const apiUrl = import.meta.env.VITE_API_URL || "https://deadlytruth-backend-production.up.railway.app";
-        const wsUrl = apiUrl.replace(/^http/, 'ws');
-        const wsUrlFinal = `${wsUrl}/ws/${roomId}?token=${token}`;
-        
-        ws.current = new WebSocket(wsUrlFinal);
-        
-        ws.current.onopen = () => {
-            console.log("✅ WebSocket conectado");
-            setLoading(false);
-        };
-        
-        ws.current.onmessage = (event) => {
-            try {
-                const message = JSON.parse(event.data);
-                console.log("📨 Mensagem recebida:", message.type, message);
-                
-                handleWebSocketMessage(message);
-            } catch (error) {
-                console.error("❌ Erro ao processar mensagem:", error);
-            }
-        };
-        
-        ws.current.onerror = (error) => {
-            console.error("❌ Erro WebSocket:", error);
-        };
-        
-        ws.current.onclose = () => {
-            console.log("🔌 WebSocket desconectado");
-        };
-        
-        return () => {
-            if (ws.current) ws.current.close();
-        };
-    }, [roomId, navigate]);
-    
     // ✅ HANDLER DE MENSAGENS WEBSOCKET
-    const handleWebSocketMessage = (message) => {
+    const handleWebSocketMessage = useEffectEvent((message) => {
         switch (message.type) {
             case "hello":
                 console.log("👋 Conectado à sala", message);
@@ -184,7 +127,6 @@ export default function Game() {
                 setCaso(message.case || message.payload?.case);
                 setPistas([]);
                 setPlayers(normalizePlayers(message.players || []));
-                setGameActive(true);
                 setGameState(message.phase || "intro");
                 
                 // ✅ Definir current_turn_player_id
@@ -226,15 +168,11 @@ export default function Game() {
                 if (message.game_elapsed_time !== undefined) {
                     setGameElapsedTime(message.game_elapsed_time);
                 }
-                if (message.can_end_game !== undefined) {
-                    setCanEndGame(message.can_end_game);
-                }
                 
                 // Inicia contador do turno
                 if (turnTimerRef.current) {
                     clearInterval(turnTimerRef.current);
                 }
-                let turnTime = message.time_limit || 60;
                 turnTimerRef.current = setInterval(() => {
                     setTurnTimeRemaining(prev => {
                         const newTime = Math.max(0, prev - 1);
@@ -413,9 +351,6 @@ export default function Game() {
                 if (message.game_elapsed_time !== undefined) {
                     setGameElapsedTime(message.game_elapsed_time);
                 }
-                if (message.can_end_game !== undefined) {
-                    setCanEndGame(message.can_end_game);
-                }
                 break;
 
             case "game_state":
@@ -482,7 +417,6 @@ export default function Game() {
                     accused_id: message.accused_id,
                     defense_text: null
                 });
-                setAccusedPlayerId(String(message.accused_id));
                 setAccusedPlayerName(String(message.accused_id));
                 setAccuserPlayerName(String(message.accuser_id));
                 setSystemMessage(message.message || `Acusação iniciada contra ${message.accused_id}.`);
@@ -497,7 +431,6 @@ export default function Game() {
                     accused_id: message.accused_id,
                     defense_text: message.defense_text
                 });
-                setAccusedPlayerId(String(message.accused_id));
                 setAccusedPlayerName(String(message.accused_id));
                 setAccuserPlayerName(String(message.accuser_id));
                 setMessages(prev => [...prev, {
@@ -513,7 +446,6 @@ export default function Game() {
             case "votacao_iniciada":
                 console.log("⚖️ Votação iniciada:", message.accused);
                 setGameState("voting");
-                setAccusedPlayerId(message.accused);
                 setAccusedPlayerName(message.accused);
                 setAccuserPlayerName(message.accuser);
                 setVotingActive(true);
@@ -546,7 +478,6 @@ export default function Game() {
                 setVotingActive(false);
                 setActiveAccusation(null);
                 setHasVoted(false);
-                setVotingResult(message);
                 setSystemMessage(message.message);
                 setMessages(prev => [...prev, {
                     id: Date.now() + Math.random(),
@@ -561,12 +492,10 @@ export default function Game() {
             case "resultado_votacao":
                 console.log("🗳️ Resultado da votação:", message.message);
                 setVotingActive(false);
-                setAccusedPlayerId(null);
                 setAccusedPlayerName("");
                 setAccuserPlayerName("");
                 setHasVoted(false);
                 setActiveAccusation(null);
-                setVotingResult(message);
                 setSystemMessage(message.message);
                 setMessages(prev => [...prev, {
                     id: Date.now() + Math.random(),
@@ -605,7 +534,6 @@ export default function Game() {
             case "game_end":
                 console.log("🏆 Fim de jogo:", message.winner_name, message.reason);
                 setGameState("ended");
-                setGameActive(false);
                 setVotingActive(false);
                 setEndgameData({
                     winner: message.winner,
@@ -625,9 +553,47 @@ export default function Game() {
             default:
                 console.log("📨 Mensagem desconhecida:", message.type);
         }
-    };
+    });
+
+    // Mantém uma única conexão por sala, mas o handler sempre enxerga o estado
+    // React mais recente (IDs, jogadores, papel do assassino e fase atual).
+    useEffect(() => {
+        const token = localStorage.getItem("jwt_token") || localStorage.getItem("token");
+        if (!token) {
+            navigate("/login");
+            return undefined;
+        }
+
+        const apiUrl = import.meta.env.VITE_API_URL || "https://deadlytruth-backend-production.up.railway.app";
+        const wsUrl = apiUrl.replace(/^http/, "ws");
+        const socket = new WebSocket(`${wsUrl}/ws/${roomId}?token=${encodeURIComponent(token)}`);
+        ws.current = socket;
+
+        socket.onopen = () => {
+            setConnected(true);
+            setLoading(false);
+        };
+        socket.onmessage = (event) => {
+            try {
+                handleWebSocketMessage(JSON.parse(event.data));
+            } catch (error) {
+                console.error("Erro ao processar mensagem WebSocket:", error);
+            }
+        };
+        socket.onerror = () => setSystemMessage("Não foi possível conectar ao servidor.");
+        socket.onclose = () => {
+            setConnected(false);
+            if (ws.current === socket) ws.current = null;
+        };
+
+        return () => {
+            socket.close();
+            if (ws.current === socket) ws.current = null;
+        };
+    }, [roomId, navigate]);
     
     const isMyTurn = Boolean(myPlayerId && currentTurnPlayerId && String(myPlayerId) === String(currentTurnPlayerId));
+    const playerStatus = players.find((p) => String(p.id) === String(myPlayerId))?.status || "alive";
     const actionsLocked = gameState === "ended" || Boolean(endgameData);
     
     console.log("🔍 DEBUG:", {
@@ -879,7 +845,7 @@ export default function Game() {
                             </h1>
                             <div className="flex items-center gap-3 mt-1 flex-wrap">
                                 <p className="text-xs text-accentRed/70 tracking-wider font-roboto">
-                                    {ws.current?.readyState === WebSocket.OPEN ? "🔴 Ao vivo" : "⚫ Desconectado"}
+                                    {connected ? "🔴 Ao vivo" : "⚫ Desconectado"}
                                 </p>
                                 {currentPlayerName && (
                                     <>
@@ -1151,11 +1117,11 @@ export default function Game() {
                                         onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
                                         placeholder="Digite sua mensagem para o debate..."
                                         className="flex-1 px-3 py-2 bg-charcoalBlack/50 border border-primaryRed/40 rounded-lg text-sm text-offWhite placeholder-lightGray/50 focus:outline-none focus:border-accentRed/60 focus:ring-2 focus:ring-accentRed/20 transition-all font-roboto disabled:opacity-50 disabled:cursor-not-allowed"
-                                        disabled={playerStatus === "dead" || ws.current?.readyState !== WebSocket.OPEN}
+                                        disabled={playerStatus === "dead" || !connected}
                                     />
                                     <button
                                         onClick={handleSendMessage}
-                                        disabled={playerStatus === "dead" || ws.current?.readyState !== WebSocket.OPEN}
+                                        disabled={playerStatus === "dead" || !connected}
                                         className="px-4 py-2 bg-primaryRed hover:bg-accentRed rounded-lg text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                         title="Enviar mensagem"
                                     >

@@ -44,7 +44,11 @@ export const AuthProvider = ({ children }) => {
         setUser({ email: data.email, nickname: data.nickname || null });
       } catch (e) {
         console.warn('Falha ao validar sessão:', e.message);
-        logout();
+        localStorage.removeItem('jwt_token');
+        setToken(null);
+        setIsAuthenticated(false);
+        setUser(null);
+        navigate('/login');
       } finally {
         setLoading(false);
       }
@@ -56,14 +60,18 @@ export const AuthProvider = ({ children }) => {
         setUser({ email: payload.sub || payload.email || 'Usuário' });
       } catch (e) {
         console.error("Failed to decode token:", e);
-        logout();
+        localStorage.removeItem('jwt_token');
+        setToken(null);
+        setIsAuthenticated(false);
+        setUser(null);
+        navigate('/login');
       } finally {
         setLoading(false);
       }
     } else {
       validateSession();
     }
-  }, []);
+  }, [navigate]);
 
   // Função de Login
   const login = async (email, password) => {
@@ -207,6 +215,8 @@ export const AuthProvider = ({ children }) => {
 };
 
 // Hook personalizado para usar o contexto de autenticação
+// O contexto e seu hook convivem aqui intencionalmente.
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (context === undefined) {
