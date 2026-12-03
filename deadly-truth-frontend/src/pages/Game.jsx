@@ -81,8 +81,11 @@ export default function Game() {
         scrollToBottom();
     }, [messages]);
 
-    // ✅ HANDLER DE MENSAGENS WEBSOCKET
+    // ✅ HANDLER DE MENSAGENS WEBSOCKET (Contrato v1 — apenas nomes canônicos)
     const handleWebSocketMessage = useEffectEvent((message) => {
+        if (!message || typeof message !== "object" || typeof message.type !== "string") {
+            return;
+        }
         switch (message.type) {
             case "hello":
                 console.log("👋 Conectado à sala", message);
@@ -121,16 +124,29 @@ export default function Game() {
                     }
                 }
                 break;
+
+            case "game_starting":
+                console.log("⏳ Preparando partida:", message.message);
+                if (message.message) {
+                    setSystemMessage(message.message);
+                }
+                break;
             
             case "game_start":
                 console.log("🎮 Jogo iniciado!");
-                setCaso(message.case || message.payload?.case);
-                setPistas([]);
-                setPlayers(normalizePlayers(message.players || []));
+                if (message.case) {
+                    setCaso(message.case);
+                }
+                if (!message.late_join) {
+                    setPistas([]);
+                }
+                if (Array.isArray(message.players)) {
+                    setPlayers(normalizePlayers(message.players));
+                }
                 setGameState(message.phase || "intro");
                 
                 // ✅ Definir current_turn_player_id
-                const currentTurnId = String(message.current_turn_player_id || message.turnoAtual || "");
+                const currentTurnId = String(message.current_turn_player_id || "");
                 if (currentTurnId) {
                     setCurrentTurnPlayerId(currentTurnId);
                     console.log("🎯 Turno atual:", currentTurnId);
@@ -138,7 +154,7 @@ export default function Game() {
                     console.warn("⚠️ current_turn_player_id está vazio!");
                 }
                 
-                setSystemMessage("🎭 O MESTRE ANUNCIA: O mistério começou!");
+                setSystemMessage(message.message || "🎭 O MESTRE ANUNCIA: O mistério começou!");
                 break;
             
             case "turn_start":
@@ -154,7 +170,7 @@ export default function Game() {
                     console.log("🎯 Turno ID:", newTurnoId);
                     console.log("✅ Seu turno?", myPlayerId === newTurnoId);
                 } else {
-                    console.warn("⚠️ turnoAtual está vazio!");
+                    console.warn("⚠️ player_id do turn_start está vazio!");
                 }
                 
                 setCurrentPlayerName(message.player_name || message.player || "Jogador");
@@ -186,55 +202,21 @@ export default function Game() {
                 setSystemMessage(`🎯 Turno de ${message.player_name || message.player || "Jogador"}`);
                 break;
             
-            case "turno":
-                console.log("🎯 Turno atualizado:", message.player_id);
-                const turnoId = String(message.player_id || "");
-                if (turnoId) {
-                    setCurrentTurnPlayerId(turnoId);
-                }
-                break;
-            
-            case "turn_change":
-                console.log("🔄 Mudança de turno:", message.current_player);
-                
-                // ✅ CORREÇÃO: Usar current_player_id (numérico) se disponível
-                if (message.current_player_id !== undefined) {
-                    const turnId = String(message.current_player_id);
-                    setCurrentTurnPlayerId(turnId);
-                    setCurrentPlayerName(message.current_player || "Jogador");
-                    console.log("🎯 Novo turno ID (numérico):", turnId);
-                } else if (message.current_player) {
-                    // Fallback: Buscar o ID do jogador pelo nome
-                    const player = players.find(p => 
-                        p.name === message.current_player || 
-                        p.nickname === message.current_player ||
-                        String(p.id) === String(message.current_player) ||
-                        String(p.numeric_id) === String(message.current_player)
-                    );
-                    if (player) {
-                        // Usar numeric_id se disponível, senão usar id ou name
-                        const playerId = String(player.numeric_id || player.id || player.name || message.current_player);
-                        setCurrentTurnPlayerId(playerId);
-                        setCurrentPlayerName(message.current_player);
-                        console.log("🎯 Turno ID encontrado pelo nome:", playerId);
-                    } else {
-                        // Se não encontrar, usar o nome diretamente
-                        setCurrentTurnPlayerId(String(message.current_player));
-                        setCurrentPlayerName(message.current_player);
-                        console.warn("⚠️ Jogador não encontrado na lista, usando nome como ID");
-                    }
-                }
-                
+            case "time_out":
                 if (message.message) {
                     setSystemMessage(message.message);
-                } else {
-                    setSystemMessage(`🔄 Turno de ${message.current_player || "Jogador"}`);
+                    setMessages(prev => [...prev, {
+                        id: Date.now() + Math.random(),
+                        player: "SISTEMA",
+                        text: message.message,
+                        dead: false,
+                        system: true,
+                        time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                    }]);
                 }
                 break;
-            
+
             case "player_message":
-            case "bot_message":
-            case "chat":
                 console.log("💬 Mensagem:", message.player || message.player_id, message.message || message.content);
                 setMessages(prev => [...prev, {
                     id: Date.now(),
@@ -265,11 +247,11 @@ export default function Game() {
                 try {
                     let jsonStr = message.text;
                     // Tenta extrair JSON de markdown se necessário
-                    if (jsonStr.includes('```json')) {
+                    if (typeof jsonStr === "string" && jsonStr.includes('```json')) {
                         const match = jsonStr.match(/```json\s*([\s\S]*?)\s*```/);
                         if (match) jsonStr = match[1];
                     }
-                    const parsed = JSON.parse(jsonStr);
+                    const parsed = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
                     if (parsed && typeof parsed === "object") {
                         setCaso(parsed);
                         setSystemMessage("🎭 O MESTRE ANUNCIA: O mistério começou!");
@@ -277,11 +259,6 @@ export default function Game() {
                 } catch (error) {
                     console.error("❌ Erro ao parsear caso:", error);
                 }
-                break;
-            
-            case "status":
-                console.log("📊 Status:", message.msg || message.message);
-                setSystemMessage(message.msg || message.message || "");
                 break;
             
             case "you_are_killer":
@@ -296,7 +273,7 @@ export default function Game() {
                 setAlivePlayersForKill(alive);
                 break;
             
-            case "player_death": // ✅ NOVO: TRATAR MORTE DE JOGADOR
+            case "player_death": // ✅ TRATAR MORTE DE JOGADOR
                 console.log("💀 Jogador morto:", message.victim_name || message.victim);
                 const victimName = message.victim_name || message.victim || "Jogador";
                 setMessages(prev => [...prev, {
@@ -326,7 +303,6 @@ export default function Game() {
                 break;
             
             case "players_update":
-            case "jogadores":
                 console.log("👥 Jogadores atualizados:", message.players);
                 if (Array.isArray(message.players)) {
                     const normalized = normalizePlayers(message.players);
@@ -338,6 +314,9 @@ export default function Game() {
                         );
                         setAlivePlayersForKill(alive);
                     }
+                }
+                if (message.message) {
+                    setSystemMessage(message.message);
                 }
                 break;
             
@@ -353,7 +332,7 @@ export default function Game() {
                 }
                 break;
 
-            case "game_state":
+            case "snapshot":
                 setGameState(message.phase || "turn");
                 if (message.current_turn_player_id) {
                     setCurrentTurnPlayerId(String(message.current_turn_player_id));
@@ -380,7 +359,7 @@ export default function Game() {
                     target: message.target_id,
                     question: message.question
                 });
-                setSystemMessage(`Interrogatório iniciado contra ${message.target_id}.`);
+                setSystemMessage(message.message || `Interrogatório iniciado contra ${message.target_id}.`);
                 break;
 
             case "interrogation_timeout":
@@ -433,6 +412,9 @@ export default function Game() {
                 });
                 setAccusedPlayerName(String(message.accused_id));
                 setAccuserPlayerName(String(message.accuser_id));
+                if (message.message) {
+                    setSystemMessage(message.message);
+                }
                 setMessages(prev => [...prev, {
                     id: Date.now() + Math.random(),
                     player: "SISTEMA",
@@ -442,93 +424,40 @@ export default function Game() {
                     time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
                 }]);
                 break;
-            
-            case "votacao_iniciada":
-                console.log("⚖️ Votação iniciada:", message.accused);
-                setGameState("voting");
-                setAccusedPlayerName(message.accused);
-                setAccuserPlayerName(message.accuser);
-                setVotingActive(true);
-                setHasVoted(false);
-                setSystemMessage(message.message || `Votação iniciada contra ${message.accused}!`);
-                break;
-                
-            case "voto_registrado":
-                console.log("🗳️ Voto de bot registrado:", message.player_name, message.voto);
-                setMessages(prev => [...prev, {
-                    id: Date.now() + Math.random(),
-                    player: "SISTEMA",
-                    text: message.message || `🤖 ${message.player_name} votou!`,
-                    dead: false,
-                    system: true,
-                    time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-                }]);
-                break;
-                
+
             case "vote_registered":
                 console.log("✅ Voto registrado:", message.player_id, message.vote);
                 if (String(message.player_id) === String(myPlayerId) || !message.player_id) {
                     setHasVoted(true);
                     setSystemMessage(message.message || `Seu voto (${message.vote || ""}) foi registrado!`);
+                } else if (message.message || message.player_name) {
+                    setMessages(prev => [...prev, {
+                        id: Date.now() + Math.random(),
+                        player: "SISTEMA",
+                        text: message.message || `🗳️ ${message.player_name} votou.`,
+                        dead: false,
+                        system: true,
+                        time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                    }]);
                 }
                 break;
 
             case "voting_result":
                 setGameState("resolution");
                 setVotingActive(false);
-                setActiveAccusation(null);
-                setHasVoted(false);
-                setSystemMessage(message.message);
-                setMessages(prev => [...prev, {
-                    id: Date.now() + Math.random(),
-                    player: "SISTEMA",
-                    text: `${message.message} (${message.guilty_votes} culpado, ${message.innocent_votes} inocente, ${message.abstentions} abstenções)`,
-                    dead: false,
-                    system: true,
-                    time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-                }]);
-                break;
-                
-            case "resultado_votacao":
-                console.log("🗳️ Resultado da votação:", message.message);
-                setVotingActive(false);
                 setAccusedPlayerName("");
                 setAccuserPlayerName("");
-                setHasVoted(false);
                 setActiveAccusation(null);
+                setHasVoted(false);
                 setSystemMessage(message.message);
                 setMessages(prev => [...prev, {
                     id: Date.now() + Math.random(),
                     player: "SISTEMA",
-                    text: message.message,
+                    text: `${message.message} (${message.guilty_votes ?? 0} culpado, ${message.innocent_votes ?? 0} inocente, ${message.abstentions ?? 0} abstenções)`,
                     dead: false,
                     system: true,
                     time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
                 }]);
-                break;
-
-            case "interrogatorio_iniciado":
-                console.log("🔍 Interrogatório iniciado:", message);
-                setActiveInterrogation({
-                    interrogator: message.interrogator,
-                    target: message.target,
-                    question: message.question
-                });
-                setSystemMessage(message.message || `Interrogatório contra ${message.target} iniciado!`);
-                break;
-
-            case "resposta_interrogatorio":
-                console.log("🔍 Resposta do interrogatório:", message);
-                setActiveInterrogation(null);
-                setMessages(prev => [...prev, {
-                    id: Date.now() + Math.random(),
-                    player: "SISTEMA",
-                    text: `🔍 Resposta de ${message.player}: "${message.message}"`,
-                    dead: false,
-                    system: true,
-                    time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-                }]);
-                setSystemMessage(`Interrogatório de ${message.player} concluído!`);
                 break;
 
             case "game_end":
@@ -551,7 +480,8 @@ export default function Game() {
                 break;
             
             default:
-                console.log("📨 Mensagem desconhecida:", message.type);
+                // Ignora eventos fora do contrato v1 e campos desconhecidos
+                break;
         }
     });
 

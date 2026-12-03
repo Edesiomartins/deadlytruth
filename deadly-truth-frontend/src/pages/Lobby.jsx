@@ -62,93 +62,104 @@ export default function Lobby() {
     websocket.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        if (!data || typeof data !== "object" || typeof data.type !== "string") {
+          return;
+        }
         console.log("📨 Mensagem recebida:", data);
-        
-        if (data.type === "game_start") {
-          // Jogo começou! Navega para a tela do jogo
-          console.log("🎮 Jogo iniciado! Navegando para /game/", roomId);
-          navigate(`/game/${roomId}`);
-        }
-        
-        if (data.type === "error") {
-          console.error("❌ Erro do servidor:", data.msg);
-          alert(`Erro: ${data.msg || "Erro desconhecido"}`);
-        }
-        
-        if (data.type === "status") {
-          console.log("📊 Status:", data.msg);
-        }
-        
-        if (data.type === "jogadores") {
-          // Recebe lista atualizada de jogadores do servidor
-          if (data.players && Array.isArray(data.players)) {
-            const updatedPlayers = data.players.map((p, idx) => ({
-              id: String(p.id ?? idx + 1),
-              name: p.name || p.id || `Jogador ${idx + 1}`,
-              numeric_id: p.numeric_id ?? idx + 1,
-              status: p.status === "dead" ? "dead" : "alive",
-              role: p.role || "Suspeito",
-              isBot: p.isBot || p.is_bot || false,
-              is_bot: p.isBot || p.is_bot || false
-            }));
-            setPlayers(updatedPlayers);
-          }
-        }
-        
-        if (data.type === "players_update") {
-          // Atualiza a lista de jogadores com a lista do servidor
-          if (data.players && Array.isArray(data.players)) {
-            const updatedPlayers = data.players.map((p, idx) => ({
-              id: String(p.id ?? idx + 1),
-              name: p.name || p.id || `Jogador ${idx + 1}`,
-              numeric_id: p.numeric_id ?? idx + 1,
-              status: p.status === "dead" ? "dead" : "alive",
-              role: p.role || "Suspeito",
-              isBot: p.isBot || p.is_bot || false,
-              is_bot: p.isBot || p.is_bot || false
-            }));
-            setPlayers(updatedPlayers);
-            
-            // Adiciona mensagem quando um novo jogador entra
-            if (data.new_player) {
-              const newPlayerName = data.new_player;
-              setMessages(prev => [...prev, {
-                id: prev.length + 1,
-                user: "Sistema",
-                text: `👤 ${newPlayerName} entrou no lobby`,
-                time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                system: true
-              }]);
+
+        const formatLobbyPlayers = (list) =>
+          list.map((p, idx) => ({
+            id: String(p.id ?? idx + 1),
+            name: p.name || p.id || `Jogador ${idx + 1}`,
+            numeric_id: p.numeric_id ?? idx + 1,
+            status: p.status === "dead" ? "dead" : "alive",
+            role: p.role || "Suspeito",
+            isBot: Boolean(p.isBot || p.is_bot),
+            is_bot: Boolean(p.isBot || p.is_bot),
+          }));
+
+        switch (data.type) {
+          case "game_start":
+            // Jogo começou! Navega para a tela do jogo
+            console.log("🎮 Jogo iniciado! Navegando para /game/", roomId);
+            navigate(`/game/${roomId}`);
+            break;
+
+          case "game_starting":
+            if (data.message) {
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: prev.length + 1,
+                  user: "Sistema",
+                  text: data.message,
+                  time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+                  system: true,
+                },
+              ]);
             }
-            
-            // Adiciona mensagem quando um jogador sai
-            if (data.removed_player) {
-              const removedPlayerName = data.removed_player;
-              setMessages(prev => [...prev, {
-                id: prev.length + 1,
-                user: "Sistema",
-                text: `👋 ${removedPlayerName} saiu do lobby`,
-                time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                system: true
-              }]);
+            break;
+
+          case "error": {
+            const errMsg = data.message || data.msg || "Erro desconhecido";
+            console.error("❌ Erro do servidor:", errMsg);
+            alert(`Erro: ${errMsg}`);
+            break;
+          }
+
+          case "players_update":
+            // Atualiza a lista de jogadores com a lista do servidor
+            if (Array.isArray(data.players)) {
+              setPlayers(formatLobbyPlayers(data.players));
+
+              // Adiciona mensagem quando um novo jogador entra
+              if (data.new_player) {
+                const newPlayerName = data.new_player;
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: prev.length + 1,
+                    user: "Sistema",
+                    text: `👤 ${newPlayerName} entrou no lobby`,
+                    time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+                    system: true,
+                  },
+                ]);
+              }
+
+              // Adiciona mensagem quando um jogador sai
+              if (data.removed_player) {
+                const removedPlayerName = data.removed_player;
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: prev.length + 1,
+                    user: "Sistema",
+                    text: `👋 ${removedPlayerName} saiu do lobby`,
+                    time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+                    system: true,
+                  },
+                ]);
+              }
             }
-          }
-        }
-        
-        if (data.type === "hello" && data.players_list) {
-          // Sincroniza lista de jogadores ao conectar
-          if (data.players_list && Array.isArray(data.players_list)) {
-            const syncedPlayers = data.players_list.map((p, idx) => ({
-              id: String(p.id ?? idx + 1),
-              name: p.name || p.id || `Jogador ${idx + 1}`,
-              numeric_id: p.numeric_id ?? idx + 1,
-              status: p.status === "dead" ? "dead" : "alive",
-              role: p.role || "Suspeito",
-              isBot: p.isBot || p.is_bot || false,
-              is_bot: p.isBot || p.is_bot || false
-            }));
-            setPlayers(syncedPlayers);
-          }
+            break;
+
+          case "snapshot":
+            if (Array.isArray(data.players)) {
+              setPlayers(formatLobbyPlayers(data.players));
+            }
+            break;
+
+          case "hello":
+            // Sincroniza lista de jogadores ao conectar
+            if (Array.isArray(data.players_list)) {
+              setPlayers(formatLobbyPlayers(data.players_list));
+            }
+            break;
+
+          default:
+            // Ignora eventos não utilizados no lobby ou campos desconhecidos
+            break;
         }
       } catch (e) {
         console.error("❌ Erro ao processar mensagem:", e, event.data);

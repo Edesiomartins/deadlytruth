@@ -87,6 +87,11 @@ from openrouter_client import (
     OPENROUTER_DEFAULT_PRIMARY_MODEL,
     call_openrouter,
 )
+from game.protocol import (
+    build_game_start_payload,
+    reset_seq,
+    wrap_event,
+)
 
 # Turn lock security
 _turn_locks: dict[str, dict] = {}  # {room_id: {"player_id": "...", "locked_at": float, "action_taken": bool}}
@@ -714,19 +719,14 @@ async def process_bot_turn(room_id: str, current_turn: int, current_player: dict
     is_bot_dead = bot_status == "dead"
     
     # Envia para todos os jogadores conectados (como mensagem normal de suspeito)
-    if room_id in CONNECTIONS:
-        for ws in CONNECTIONS[room_id]:
-            try:
-                await ws.send_json({
-                    "type": "player_message",  # Trata como mensagem normal
-                    "player": bot_name,
-                    "message": bot_response,
-                    "dead": is_bot_dead,
-                    "ai_source": ai_meta.get("source"),
-                    "ai_model": ai_meta.get("model")
-                })
-            except:
-                pass
+    await broadcast(room_id, {
+        "type": "player_message",  # Trata como mensagem normal
+        "player": bot_name,
+        "message": bot_response,
+        "dead": is_bot_dead,
+        "ai_source": ai_meta.get("source"),
+        "ai_model": ai_meta.get("model")
+    })
 
 
 async def process_bot_interrogation_reply(room_id: str, bot_name: str, question: str):
@@ -1138,27 +1138,34 @@ async def ask_interrogation(room_id: str, req: InterrogationRequest):
     for pista in pistas_sugeridas:
         add_clue(room_id, pista)
     
-    # Broadcast via WebSocket para a sala
-    for ws in CONNECTIONS.get(room_id, []):
-        try:
-            ws_data = {
-                "type": "interrogation",
-                "payload": entry
-            }
-            await ws.send_text(json.dumps(ws_data))
-        except Exception as e:
-            logger.warning("Falha ao enviar para WebSocket: %s", e)
+    # Broadcast via WebSocket para a sala no contrato canônico v1
+    await broadcast(room_id, {
+        "type": "interrogation_result",
+        "target_id": str(req.suspeito),
+        "player": str(req.suspeito),
+        "question": req.pergunta,
+        "message": structured_answer.get("resposta", answer),
+        "details": entry,
+    })
     
     return entry
 
 
 # ======== WebSockets (multiplayer por sala) ========
 
+async def send_ws_event(websocket: WebSocket, room_id: str, message: dict):
+    """Envia uma mensagem WebSocket privada no envelope canônico v1 (`v`, `seq`, `type`)."""
+    envelope = wrap_event(room_id, message)
+    await websocket.send_text(json.dumps(envelope))
+
+
 async def broadcast(room_id: str, message: dict):
-    """Envia mensagem para todos os WebSockets conectados na sala"""
+    """Envia mensagem no envelope canônico v1 para todos os WebSockets conectados na sala."""
+    envelope = wrap_event(room_id, message)
+    serialized = json.dumps(envelope)
     for ws in CONNECTIONS.get(room_id, []):
         try:
-            await ws.send_text(json.dumps(message))
+            await ws.send_text(serialized)
         except Exception as e:
             logger.warning("Falha ao enviar para WebSocket: %s", e)
 
@@ -1208,9 +1215,9 @@ async def broadcast_players(room_id: str):
                 "is_connected": p.get("is_connected", True),
             })
     
-    # Envia para todos
+    # Envia para todos no evento canônico players_update
     await broadcast(room_id, {
-        "type": "jogadores",
+        "type": "players_update",
         "players": formatted_players
     })
 
@@ -1296,7 +1303,7 @@ async def broadcast_game_state(room_id):
     if not room:
         return
     await broadcast(room_id, {
-        "type": "game_state",
+        "type": "snapshot",
         "phase": room.get("phase", "lobby"),
         "current_turn_player_id": str(room.get("current_turn_player_id") or ""),
         "players": to_public_players(room.get("players", [])),
@@ -1314,11 +1321,13 @@ async def send_private_to_player(room_id, player_id, message):
     target_names = {str(player_id)}
     if target:
         target_names.add(str(target.get("name")))
+    envelope = wrap_event(room_id, message)
+    serialized = json.dumps(envelope)
     for ws in CONNECTIONS.get(room_id, []):
         conn = CONNECTION_PLAYERS.get(room_id, {}).get(id(ws), {})
         if str(conn.get("id")) in target_names or str(conn.get("name")) in target_names:
             try:
-                await ws.send_text(json.dumps(message))
+                await ws.send_text(serialized)
             except Exception:
                 pass
 
@@ -1332,11 +1341,13 @@ async def send_private_message(room_id: str, player_id: str, message: dict):
     """Envia mensagem privada para um jogador específico"""
     # Encontra o WebSocket do jogador pelo player_id ou nome
     if room_id in CONNECTIONS:
+        envelope = wrap_event(room_id, message)
+        serialized = json.dumps(envelope)
         for ws in CONNECTIONS[room_id]:
             # Nota: Precisamos mapear player_id para websocket
             # Por enquanto, enviaremos para todos e o frontend filtra
             try:
-                await ws.send_text(json.dumps(message))
+                await ws.send_text(serialized)
             except:
                 pass
 
@@ -1671,12 +1682,13 @@ async def check_and_process_vote_results(room_id: str):
                 })
                 
                 await broadcast(room_id, {
-                    "type": "resultado_votacao",
-                    "message": resultado_msg,
-                    "accused": accused,
+                    "type": "voting_result",
+                    "accused_id": str(accused),
+                    "guilty_votes": culpa,
+                    "innocent_votes": inoc,
+                    "abstentions": 0,
                     "was_killer": False,
-                    "guilt_votes": culpa,
-                    "innocent_votes": inoc
+                    "message": resultado_msg,
                 })
                 clear_vote(room_id)
                 
@@ -1693,12 +1705,13 @@ async def check_and_process_vote_results(room_id: str):
         else:
             resultado_msg += "\n🔄 A maioria votou 'inocente'. O jogo continua..."
             await broadcast(room_id, {
-                "type": "resultado_votacao",
-                "message": resultado_msg,
-                "accused": accused,
+                "type": "voting_result",
+                "accused_id": str(accused),
+                "guilty_votes": culpa,
+                "innocent_votes": inoc,
+                "abstentions": 0,
                 "was_killer": False,
-                "guilt_votes": culpa,
-                "innocent_votes": inoc
+                "message": resultado_msg,
             })
             clear_vote(room_id)
             
@@ -1759,9 +1772,10 @@ async def process_bot_votes(room_id: str):
                     
                     # Notifica sobre o voto do bot
                     await broadcast(room_id, {
-                        "type": "voto_registrado",
+                        "type": "vote_registered",
+                        "player_id": str(player_id),
                         "player_name": player.get("name", "Bot"),
-                        "voto": vote,
+                        "vote": vote,
                         "message": f"🤖 {player.get('name', 'Bot')} votou: {vote}"
                     })
                     
@@ -1844,13 +1858,6 @@ async def submit_interrogation_result(room_id: str, responder_id: str, response_
         "ai_source": (metadata or {}).get("source"),
         "ai_model": (metadata or {}).get("model"),
     })
-    await broadcast(room_id, {
-        "type": "resposta_interrogatorio",
-        "player": target_name,
-        "message": response_text,
-        "ai_source": (metadata or {}).get("source"),
-        "ai_model": (metadata or {}).get("model"),
-    })
     room["active_interrogation"] = None
     clear_interrogation(room_id)
     set_phase(room_id, "turn")
@@ -1894,12 +1901,6 @@ async def start_interrogation_phase(room_id: str, interrogator_id: str, target_i
         "target_id": str(target_id),
         "question": question,
         "timeout": 45,
-    })
-    await broadcast(room_id, {
-        "type": "interrogatorio_iniciado",
-        "interrogator": str(interrogator_id),
-        "target": str(target_id),
-        "question": question,
         "message": f"{_player_public_name(room, interrogator_id)} está interrogando {_player_public_name(room, target_id)}.",
     })
     if target.get("is_bot"):
@@ -2010,11 +2011,6 @@ async def start_voting(room_id: str):
         "defense_text": active.get("defense_text"),
         "eligible_voters": eligible_voters,
         "voting_timeout": 30,
-    })
-    await broadcast(room_id, {
-        "type": "votacao_iniciada",
-        "accused": active.get("accused_id"),
-        "accuser": active.get("accuser_id"),
         "message": f"Votação iniciada contra {_player_public_name(room, active.get('accused_id'))}.",
     })
     asyncio.create_task(auto_bot_votes(room_id, active.get("created_at")))
@@ -2130,15 +2126,6 @@ async def resolve_voting(room_id: str):
         "message": message,
     }
     await broadcast(room_id, payload)
-    await broadcast(room_id, {
-        "type": "resultado_votacao",
-        "accused": accused_id,
-        "was_killer": was_killer,
-        "guilt_votes": guilty_votes,
-        "innocent_votes": innocent_votes,
-        "abstentions": abstentions,
-        "message": message,
-    })
     add_chat_message(room_id, "Sistema", message)
 
     room["active_accusation"] = None
@@ -2253,7 +2240,14 @@ async def game_loop(room_id: str):
     # Inicializa contador de mortes da rodada
     room["kills_this_round"] = 0
     
-    await broadcast(room_id, {"type": "status", "msg": "O Mestre está tecendo a história..."})
+    await broadcast(
+        room_id,
+        {
+            "type": "game_starting",
+            "status": "generating_case",
+            "message": "O Mestre está tecendo a história...",
+        },
+    )
     
     # Gerar o caso com randomização
     cenarios = ["Hotel-Cassino", "Mansão", "Praia", "Parque", "Teatro"]
@@ -2516,30 +2510,15 @@ async def game_loop(room_id: str):
         else:
             case_data = {"descricao": str(case_data)[:500]}
     
-    # ✅ CORREÇÃO: Enviar game_start com dados estruturados e completos
-    game_start_payload = {
-        "type": "game_start",
-        "status": "game_started",
-        "phase": "intro",
-        "case": case_data,  # ✅ Dict Python, não string JSON
-        "players": [
-            {
-                "id": str(p.get("id")),
-                "nickname": p.get("name", "Jogador"),
-                "name": p.get("name", "Jogador"),
-                "numeric_id": p.get("numeric_id"),
-                "status": p.get("status", "alive"),
-                "is_alive": p.get("status") == "alive",
-                "is_bot": p.get("is_bot", False),
-                "isBot": p.get("is_bot", False),
-                "is_connected": p.get("is_connected", True)
-            }
-            for p in participantes if isinstance(p, dict)
-        ],
-        "current_turn_player_id": str(get_current_turn(room_id) or ""),
-        "game_duration_minutes": 120,
-        "timestamp": time.time()
-    }
+    # ✅ Enviar game_start no formato plano unificado (v1)
+    game_start_payload = build_game_start_payload(
+        case=case_data,
+        players=participantes,
+        current_turn_player_id=str(get_current_turn(room_id) or ""),
+        phase="intro",
+        game_duration_minutes=120,
+        late_join=False,
+    )
     
     logger.info(f"📤 Enviando game_start para {len(participantes)} jogadores em {room_id}")
     await broadcast(room_id, game_start_payload)
@@ -2641,11 +2620,6 @@ async def game_loop(room_id: str):
         logger.info(f"📤 Enviando turn_start: turnoAtual={turn_payload['turnoAtual']}, player={player_name}")
         logger.info(f"[TURN] room={room_id} player_id={player_identifier} name={player_name}")
         await broadcast(room_id, turn_payload)
-        
-        await broadcast(room_id, {
-            "type": "turno",
-            "player_id": str(player_identifier)
-        })
         
         # Se for bot:
         if is_bot:
@@ -2842,9 +2816,6 @@ async def ws_room(websocket: WebSocket, room_id: str):
         "new_player": player_identifier
     })
     
-    # Envia lista atualizada de jogadores usando a nova função
-    await broadcast_players(room_id)
-    
     # Inicializa eventos de jogo se necessário
     if room_id not in GAME_EVENTS:
         GAME_EVENTS[room_id] = {
@@ -2862,18 +2833,18 @@ async def ws_room(websocket: WebSocket, room_id: str):
         if num_atual == 12: 
             asyncio.create_task(game_loop(room_id))
     
-    # NOVIDADE: Se o jogo já estiver rolando, envia os dados atuais para o novo player
+    # Se o jogo já estiver rolando, envia game_start no formato plano unificado (v1)
     if room.get("game_active") and room.get("case"):
-        await websocket.send_text(json.dumps({
-            "type": "game_start",
-            "payload": {
-                "msg": "Você chegou tarde à cena do crime, mas a investigação continua!",
-                "case": room["case"],
-                "total_players": len(room.get("players", [])),
-                "player_id": player_identifier,
-                "game_active": True
-            }
-        }))
+        late_join_payload = build_game_start_payload(
+            case=room["case"],
+            players=room.get("players", []),
+            current_turn_player_id=str(room.get("current_turn_player_id") or get_current_turn(room_id) or ""),
+            phase=room.get("phase") or "turn",
+            game_duration_minutes=120,
+            late_join=True,
+            message="Você chegou tarde à cena do crime, mas a investigação continua!",
+        )
+        await send_ws_event(websocket, room_id, late_join_payload)
     
     # ✅ CORREÇÃO: Enviar player_id NUMÉRICO no "hello"
     # Garante que player_numeric_id está definido
@@ -2887,7 +2858,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
             player_numeric_id = len(room.get("players", []))
     
     # Envia estado inicial com lista de jogadores
-    await websocket.send_text(json.dumps({
+    await send_ws_event(websocket, room_id, {
         "type": "hello",
         "payload": {
             "room_id": room_id,
@@ -2900,19 +2871,19 @@ async def ws_room(websocket: WebSocket, room_id: str):
             "game_active": room.get("game_active", False)
         },
         "players_list": to_public_players(room.get("players", []))  # Envia lista completa de jogadores (sanitizada)
-    }))
+    })
     
     logger.info(f"✅ Hello enviado com player_id numérico: {player_numeric_id} para {player_identifier}")
 
     connected_player = existing_player if existing_player else player_data
     if room.get("game_active") and connected_player and connected_player.get("is_killer") and not connected_player.get("is_bot"):
-        await websocket.send_text(json.dumps({
+        await send_ws_event(websocket, room_id, {
             "type": "you_are_killer",
             "player_id": str(connected_player.get("id")),
             "player_name": connected_player.get("name", player_identifier),
             "message": "Você é o ASSASSINO. Elimine os inocentes sem ser condenado.",
             "secret": True,
-        }))
+        })
     
     # Envia atualização de jogadores para sincronizar
     await broadcast(room_id, {
@@ -2933,7 +2904,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     
                     # ✅ Valida que a sala existe
                     if room_id not in ROOMS:
-                        await websocket.send_json({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error",
                             "message": "Sala não encontrada"
                         })
@@ -2949,14 +2920,14 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     
                     # ✅ CORREÇÃO: Validar número mínimo de jogadores
                     if num_atual < 3:
-                        await websocket.send_json({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error", 
                             "message": f"Mínimo de 3 jogadores necessário. Atual: {num_atual}"
                         })
                         continue
                     
                     # ✅ CORREÇÃO: Enviar confirmação ANTES de iniciar
-                    await websocket.send_json({
+                    await send_ws_event(websocket, room_id, {
                         "type": "game_starting",
                         "message": "Jogo iniciando em 2 segundos...",
                         "status": "preparing"
@@ -2977,7 +2948,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                         logger.info(f"🎮 Iniciando game_loop para sala {room_id}")
                         current_task = GAME_TASKS.get(room_id)
                         if current_task and not current_task.done():
-                            await websocket.send_json({
+                            await send_ws_event(websocket, room_id, {
                                 "type": "error",
                                 "message": "Uma partida já está iniciando ou em andamento nesta sala.",
                             })
@@ -3009,35 +2980,29 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     actor_id = resolve_player_id(room, player_identifier)
                     is_turn, turn_error_msg = is_player_turn(room_id, actor_id)
                     if not is_turn:
-                        await websocket.send_text(json.dumps({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error", 
-                            "msg": turn_error_msg
-                        }))
+                            "message": turn_error_msg
+                        })
                         continue
                     
                     result = await kill_player(room_id, actor_id, target_id)
                     
-                    if result.get("success"):
-                        await websocket.send_text(json.dumps({
-                            "type": "kill_success",
-                            "message": result.get("message"),
-                            "clue": result.get("clue")
-                        }))
-                    else:
-                        await websocket.send_text(json.dumps({
-                            "type": "kill_error",
+                    if not result.get("success"):
+                        await send_ws_event(websocket, room_id, {
+                            "type": "error",
                             "message": result.get("message", "Erro ao executar assassinato")
-                        }))
+                        })
                 
                 elif msg_type == "acusar" or (msg_type == "action" and data.get("action") == "acusar"):
                     # Ação de acusar um suspeito
                     accused_id = resolve_player_id(room, data.get("target") or data.get("target_id") or data.get("accused"))
                     
                     if not accused_id:
-                        await websocket.send_text(json.dumps({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error",
-                            "msg": "⛔ Você precisa especificar quem está acusando."
-                        }))
+                            "message": "⛔ Você precisa especificar quem está acusando."
+                        })
                         continue
                     
                     # Identifica o jogador atual
@@ -3051,7 +3016,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     actor_id = resolve_player_id(room, player_identifier)
                     result = await start_accusation(room_id, actor_id, accused_id)
                     if not result.get("success"):
-                        await websocket.send_text(json.dumps({"type": "error", "msg": result.get("message")}))
+                        await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
                 
                 elif msg_type == "voto" or msg_type == "vote":
                     vote = data.get("value") or data.get("vote")
@@ -3066,7 +3031,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     actor_id = resolve_player_id(room, player_identifier)
                     result = await register_vote(room_id, actor_id, vote)
                     if not result.get("success"):
-                        await websocket.send_text(json.dumps({"type": "error", "msg": result.get("message")}))
+                        await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
 
                 elif msg_type == "pass_turn" or msg_type == "passar_vez":
                     # Identifica o jogador atual
@@ -3081,10 +3046,10 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     actor_id = resolve_player_id(room, player_identifier)
                     is_turn, turn_error_msg = is_player_turn(room_id, actor_id)
                     if not is_turn:
-                        await websocket.send_text(json.dumps({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error",
-                            "msg": turn_error_msg
-                        }))
+                            "message": turn_error_msg
+                        })
                         continue
                         
                     logger.info(f"⏭️ Jogador {player_identifier} passou a vez na sala {room_id}")
@@ -3096,10 +3061,10 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     question_text = data.get("question")
                     
                     if not target_id or not question_text:
-                        await websocket.send_text(json.dumps({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error",
-                            "msg": "⛔ Você precisa especificar quem está interrogando e qual é a pergunta."
-                        }))
+                            "message": "⛔ Você precisa especificar quem está interrogando e qual é a pergunta."
+                        })
                         continue
                         
                     # Identifica o jogador atual
@@ -3113,7 +3078,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     actor_id = resolve_player_id(room, player_identifier)
                     result = await start_interrogation_phase(room_id, actor_id, target_id, question_text)
                     if not result.get("success"):
-                        await websocket.send_text(json.dumps({"type": "error", "msg": result.get("message")}))
+                        await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
                         continue
 
                     add_chat_message(room_id, actor_id, f"🔍 (Interrogando {target_id}) {question_text}")
@@ -3138,18 +3103,18 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     
                     # Verifica se este jogador é de fato o alvo do interrogatório ativo
                     if not target_id or str(target_id) != str(actor_id):
-                        await websocket.send_text(json.dumps({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error",
-                            "msg": "⛔ Você não é o alvo do interrogatório ativo no momento."
-                        }))
+                            "message": "⛔ Você não é o alvo do interrogatório ativo no momento."
+                        })
                         continue
                         
                     response_text = data.get("message") or data.get("text")
                     if not response_text:
-                        await websocket.send_text(json.dumps({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error",
-                            "msg": "⛔ A resposta não pode ser vazia."
-                        }))
+                            "message": "⛔ A resposta não pode ser vazia."
+                        })
                         continue
                         
                     await submit_interrogation_result(room_id, actor_id, response_text)
@@ -3158,11 +3123,11 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     actor_id = resolve_player_id(room, player_identifier)
                     defense_text = data.get("message") or data.get("text")
                     if not defense_text:
-                        await websocket.send_text(json.dumps({"type": "error", "msg": "⛔ A defesa não pode ser vazia."}))
+                        await send_ws_event(websocket, room_id, {"type": "error", "message": "⛔ A defesa não pode ser vazia."})
                         continue
                     result = await submit_defense(room_id, actor_id, defense_text)
                     if not result.get("success"):
-                        await websocket.send_text(json.dumps({"type": "error", "msg": result.get("message")}))
+                        await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
                 
                 elif msg_type == "message" or msg_type == "action":
                     # Processa mensagem de chat ou ação do jogador
@@ -3183,10 +3148,10 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     actor_id = resolve_player_id(room, player_identifier)
                     actor_player = get_player_by_id(room, actor_id)
                     if not actor_player or actor_player.get("status") != "alive":
-                        await websocket.send_text(json.dumps({
+                        await send_ws_event(websocket, room_id, {
                             "type": "error",
-                            "msg": "Você está morto e não pode mais interagir!"
-                        }))
+                            "message": "Você está morto e não pode mais interagir!"
+                        })
                         continue
                     
                     message_text = data.get("text") or data.get("content", "Realizou uma ação")
@@ -3302,9 +3267,10 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     if not player_identifier:
                         player_identifier = sender_label
                 await broadcast(room_id, {
-                    "type": "chat",
-                    "player_id": sender_label,
-                    "content": msg
+                    "type": "player_message",
+                    "player": sender_label,
+                    "message": msg,
+                    "dead": False,
                 })
     except WebSocketDisconnect:
         logger.info(f"🔌 WebSocket desconectado: {player_identifier} da sala {room_id}")
@@ -3339,29 +3305,25 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     return
             
             # Se for o turno dele, passa para o próximo
+            disconnect_notice = None
             current_turn_id = get_current_turn(room_id)
             if disconnected_player and current_turn_id:
                 player_id_str = str(disconnected_player.get("id") or disconnected_player.get("name", ""))
                 if str(current_turn_id).lower() == player_id_str.lower():
                     logger.info(f"⏭️ Jogador {player_identifier} desconectou durante seu turno. Passando para próximo.")
-                    # ✅ CORREÇÃO: Avança o turno de fato
-                    await broadcast(room_id, {
-                        "type": "player_disconnected",
-                        "player": player_identifier,
-                        "message": f"⚠️ {player_identifier} desconectou. Turno será passado."
-                    })
+                    disconnect_notice = f"⚠️ {player_identifier} desconectou. Turno será passado."
                     # Avança para o próximo jogador vivo
                     await advance_turn_on_disconnect(room_id)
             
-            # Notifica todos sobre a desconexão (mas não remove)
-            await broadcast(room_id, {
+            # Notifica todos sobre a desconexão via players_update canônico (sem remover)
+            disconnect_payload = {
                 "type": "players_update",
                 "players": to_public_players(room.get("players", [])),
-                "disconnected_player": player_identifier
-            })
-            
-            # Envia lista atualizada de jogadores
-            await broadcast_players(room_id)
+                "disconnected_player": player_identifier,
+            }
+            if disconnect_notice:
+                disconnect_payload["message"] = disconnect_notice
+            await broadcast(room_id, disconnect_payload)
         if not CONNECTIONS.get(room_id) and not room.get("game_active"):
             # Limpa apenas lobbies inativos. Durante a troca Lobby -> Game há um
             # pequeno intervalo sem sockets que não pode encerrar a partida.
@@ -3370,6 +3332,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                 del GAME_EVENTS[room_id]
             if room_id in CONNECTION_PLAYERS:
                 del CONNECTION_PLAYERS[room_id]
+            reset_seq(room_id)
 
 
 if __name__ == "__main__":
