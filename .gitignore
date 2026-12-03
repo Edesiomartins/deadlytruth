@@ -1,6 +1,10 @@
 # Python
 __pycache__/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 *.py[cod]
 *$py.class
 *.so
@@ -56,4 +60,5 @@ Thumbs.db
 # Node modules (se houver frontend)
 node_modules/
 npm-debug.log*
+.vite/
 
