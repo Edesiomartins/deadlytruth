@@ -93,6 +93,20 @@ from game.protocol import (
     wrap_event,
 )
 from game.payloads import build_game_end_payload, build_turn_start_payload
+from game.state_machine import (
+    PAUSING_PHASES,
+    advance_turn,
+    clear_turn_gate,
+    complete_consumed_turn,
+    forget_turn_gate,
+    get_turn_gate,
+    pause_turn_timer,
+    signal_turn,
+    transition,
+    turn_wait,
+    validate_player_count,
+)
+from game.voting_rules import fill_missing_votes
 from game.player_ids import (
     allocate_player_id,
     build_hello_payload,
@@ -266,7 +280,6 @@ _openrouter_client = None
 # Armazenamento em memória (em produção, usar Redis ou DB)
 ROOMS = {}  # {room_id: {"case": {...}, "chat": [...], "nivel": "...", "players": [...], "current_turn": int, "game_active": bool}}
 CONNECTIONS = {}  # {room_id: [WebSocket, ...]}
-GAME_EVENTS = {}  # {room_id: {"player_action_event": asyncio.Event, "current_player": int}}
 CONNECTION_PLAYERS = {}  # {room_id: {id(websocket): {"id": str, "name": str}}}
 GAME_TASKS = {}  # {room_id: asyncio.Task}; impede loops concorrentes na mesma sala
 
@@ -1080,18 +1093,12 @@ async def create_case(req: CreateCaseRequest):
         "chat": [],
         "nivel": req.nivel,
         "cenario": req.cenario,
-        "players": [],  # Lista de IDs de jogadores conectados (1-12)
+        "players": [],
         "current_turn": 0,  # Índice do jogador atual
-        "game_active": False,  # Será ativado quando houver 12 jogadores
+        "game_active": False,
         "turn_start_time": None
     }
-    
-    # Inicializar eventos de jogo
-    GAME_EVENTS[room_id] = {
-        "player_action_event": asyncio.Event(),
-        "current_player": 0
-    }
-    
+
     return {
         "room_id": room_id,
         "case": case
@@ -1302,13 +1309,22 @@ def resolve_player_id(room, identifier):
 
 
 def set_phase(room_id, phase):
-    if phase not in VALID_PHASES:
-        raise ValueError(f"Fase inválida: {phase}")
+    """Muda a fase só se a transição for válida. Subfase pausa o timer e acorda o orquestrador."""
     room = ROOMS.get(room_id)
     if not room:
-        return
-    room["phase"] = phase
+        return False
+    if phase not in VALID_PHASES:
+        logger.error("[GAME_PHASE] room=%s fase desconhecida: %s", room_id, phase)
+        return False
+    ok, error = transition(room, phase)
+    if not ok:
+        logger.error("[GAME_PHASE] room=%s %s", room_id, error)
+        return False
+    if phase in PAUSING_PHASES:
+        pause_turn_timer(room, time.time())
+        signal_turn(room_id, phase)
     logger.info(f"[GAME_PHASE] room={room_id} phase={phase}")
+    return True
 
 
 async def broadcast_game_state(room_id):
@@ -1624,8 +1640,7 @@ async def advance_turn_on_disconnect(room_id: str):
     Acorda o loop de jogo quando o jogador da vez se desconecta.
     """
     logger.info(f"🔌 Acordando loop de jogo após desconexão na sala {room_id}")
-    if room_id in GAME_EVENTS:
-        GAME_EVENTS[room_id]["player_action_event"].set()
+    signal_turn(room_id, "disconnect")
 
 
 async def check_and_process_vote_results(room_id: str):
@@ -1728,10 +1743,8 @@ async def check_and_process_vote_results(room_id: str):
             "timestamp": datetime.now().isoformat()
         })
         
-        # Avança o turno automaticamente
-        if room_id in GAME_EVENTS:
-            logger.info(f"🗳️ Votação concluída na sala {room_id}. Avançando o turno.")
-            GAME_EVENTS[room_id]["player_action_event"].set()
+        logger.info(f"🗳️ Votação concluída na sala {room_id}. O orquestrador avança o turno uma vez.")
+        signal_turn(room_id, "legacy-vote")
 
 
 async def process_bot_votes(room_id: str):
@@ -1794,24 +1807,12 @@ async def process_bot_votes(room_id: str):
 
 
 async def advance_to_next_alive_player(room_id: str):
+    """Marca o turno como consumido. Quem move o índice é o orquestrador."""
     room = ROOMS.get(room_id)
     if not room:
         return
-    players = room.get("players", [])
-    if not get_alive_players(room):
-        return
-    current_index = int(room.get("current_turn", 0))
-    for step in range(1, len(players) + 1):
-        next_index = (current_index + step) % len(players)
-        candidate = players[next_index]
-        if isinstance(candidate, dict) and candidate.get("status") == "alive":
-            room["current_turn"] = next_index
-            room["current_turn_player_id"] = str(candidate.get("id"))
-            set_current_turn(room_id, str(candidate.get("id")))
-            logger.info(f"[TURN] room={room_id} next_player={candidate.get('id')} name={candidate.get('name')}")
-            break
-    if room_id in GAME_EVENTS:
-        GAME_EVENTS[room_id]["player_action_event"].set()
+    room["turn_consumed"] = True
+    signal_turn(room_id, "advance")
 
 
 async def finish_game(room_id: str, result: dict):
@@ -1830,8 +1831,7 @@ async def finish_game(room_id: str, result: dict):
     room["game_active"] = False
     await broadcast(room_id, payload)
     flush_game_end_to_db(room_id)
-    if room_id in GAME_EVENTS:
-        GAME_EVENTS[room_id]["player_action_event"].set()
+    signal_turn(room_id, "ended")
 
 
 async def submit_interrogation_result(room_id: str, responder_id: str, response_text: str, timed_out: bool = False, metadata: dict | None = None):
@@ -1865,8 +1865,9 @@ async def submit_interrogation_result(room_id: str, responder_id: str, response_
     })
     room["active_interrogation"] = None
     clear_interrogation(room_id)
-    set_phase(room_id, "turn")
-    await advance_to_next_alive_player(room_id)
+    room["turn_consumed"] = True
+    set_phase(room_id, "resolution")
+    signal_turn(room_id, "interrogation-done")
 
 
 async def interrogation_timeout_task(room_id: str, target_id: str, started_at: float):
@@ -2055,15 +2056,17 @@ async def voting_timeout_task(room_id: str, accusation_created_at: float):
     active = room.get("active_accusation") if room else None
     if not active or active.get("created_at") != accusation_created_at or room.get("phase") != "voting":
         return
-    for player in get_alive_players(room):
-        player_id = str(player.get("id"))
-        if player_id not in room.get("votes", {}):
-            room["votes"][player_id] = "abstencao"
-            await broadcast(room_id, {
-                "type": "vote_registered",
-                "player_id": player_id,
-                "vote": "abstencao",
-            })
+    eligible = [str(player.get("id")) for player in get_alive_players(room)]
+    filled = fill_missing_votes(eligible, room.get("votes", {}))
+    for player_id, vote in filled.items():
+        if player_id in room.get("votes", {}):
+            continue
+        room.setdefault("votes", {})[player_id] = vote
+        await broadcast(room_id, {
+            "type": "vote_registered",
+            "player_id": player_id,
+            "vote": vote,
+        })
     logger.info(f"[VOTING] room={room_id} timeout")
     await resolve_voting(room_id)
 
@@ -2146,8 +2149,8 @@ async def resolve_voting(room_id: str):
     if win_check.get("game_ended"):
         await finish_game(room_id, win_check)
         return
-    set_phase(room_id, "turn")
-    await advance_to_next_alive_player(room_id)
+    room["turn_consumed"] = True
+    signal_turn(room_id, "voting-done")
 
 
 async def start_game_safe(room_id: str):
@@ -2184,6 +2187,84 @@ async def start_game_safe(room_id: str):
         })
 
 
+async def wait_human_turn(room_id, player_name, turn_index, game_start_time, game_max_duration, game_min_duration):
+    """Espera o humano. Subfases pausam o prazo; o timeout de 60 s não as interrompe."""
+    room = ROOMS[room_id]
+    clear_turn_gate(room_id)
+    gate = get_turn_gate(room_id)
+
+    async def send_time_updates():
+        while room.get("game_active", False) and room.get("phase") == "turn":
+            await asyncio.sleep(10)
+            if room.get("phase") != "turn" or not room.get("game_active", False):
+                break
+            remaining_turn = max(0, int((room.get("turn_deadline") or time.time()) - time.time()))
+            elapsed_game = time.time() - game_start_time
+            remaining_game = max(0, game_max_duration - elapsed_game)
+            await broadcast(room_id, {
+                "type": "time_update",
+                "turn_time_remaining": remaining_turn,
+                "game_time_remaining": int(remaining_game),
+                "game_elapsed_time": int(elapsed_game),
+                "can_end_game": elapsed_game >= game_min_duration,
+                "phase": room.get("phase"),
+            })
+
+    time_update_task = asyncio.create_task(send_time_updates())
+    outcome = "passed"
+    try:
+        while room.get("game_active", False) and room.get("phase") != "ended":
+            decision = turn_wait(room, time.time())
+            if decision["mode"] == "ended":
+                outcome = "ended"
+                break
+            if decision["mode"] == "advance":
+                outcome = "consumed"
+                break
+            if decision["mode"] == "timeout":
+                outcome = "timeout"
+                break
+            timeout = None if decision["mode"] == "subphase" else decision["timeout"]
+            try:
+                if timeout is None:
+                    await gate.wait()
+                else:
+                    await asyncio.wait_for(gate.wait(), timeout=max(float(timeout), 0.01))
+            except asyncio.TimeoutError:
+                if room.get("phase") == "turn":
+                    outcome = "timeout"
+                    break
+                continue
+            clear_turn_gate(room_id)
+            if room.get("phase") in PAUSING_PHASES:
+                continue
+            if room.get("phase") == "resolution" or room.get("turn_consumed"):
+                outcome = "consumed"
+                break
+            if room.get("phase") == "ended" or not room.get("game_active", False):
+                outcome = "ended"
+                break
+            outcome = "passed"
+            break
+    finally:
+        time_update_task.cancel()
+        try:
+            await time_update_task
+        except asyncio.CancelledError:
+            pass
+
+    if outcome == "timeout":
+        message = f"⏰ {player_name} não agiu a tempo. Turno passado automaticamente."
+        await broadcast(room_id, {
+            "type": "time_out",
+            "player": player_name,
+            "turn_index": turn_index,
+            "message": message,
+        })
+        add_chat_message(room_id, "Sistema", message)
+    return outcome
+
+
 async def game_loop(room_id: str):
     """Loop principal do jogo - gera o caso pelo provedor de IA ativo e gerencia os turnos."""
     logger.info(f"\n{'='*60}")
@@ -2200,12 +2281,13 @@ async def game_loop(room_id: str):
     num_jogadores = len(participantes)
     logger.info(f"👥 Número de participantes: {num_jogadores}")
     
-    if num_jogadores < 3:
-        logger.error(f"❌ Número insuficiente de jogadores: {num_jogadores} (mínimo: 3)")
+    count_error = validate_player_count(num_jogadores)
+    if count_error:
+        logger.error("❌ %s", count_error)
         room["game_active"] = False
         await broadcast(room_id, {
             "type": "error",
-            "message": f"Número insuficiente de jogadores: {num_jogadores} (mínimo: 3)"
+            "message": count_error,
         })
         return
     
@@ -2577,9 +2659,10 @@ async def game_loop(room_id: str):
             
         player_data = participantes[idx]
         
-        # Pula se o jogador estiver morto
+        # Pula mortos com um único avanço, até o próximo vivo.
         if isinstance(player_data, dict) and player_data.get("status") == "dead":
-            room["current_turn"] = (idx + 1) % len(participantes)
+            advance_turn(room)
+            set_current_turn(room_id, str(room.get("current_turn_player_id") or ""))
             continue
             
         # Verifica se é um bot
@@ -2637,75 +2720,34 @@ async def game_loop(room_id: str):
                         if result.get("success"):
                             await asyncio.sleep(2)  # Pausa dramática
                             
-            # Processa o turno do bot de forma síncrona
-            await process_bot_turn(room_id, idx, player_data)
-            
-            # Avança o turno e continua
-            room["current_turn"] = (idx + 1) % len(participantes)
-            continue
-            
-        # Se for jogador humano, aguarda ação (1 minuto de timeout)
-        if room_id in GAME_EVENTS:
-            GAME_EVENTS[room_id]["player_action_event"].clear()
-            turn_start_time = time.time()
-            
-            # Envia atualizações de tempo a cada 10 segundos
-            async def send_time_updates():
-                while time.time() - turn_start_time < turn_timeout:
-                    await asyncio.sleep(10)
-                    if not room.get("game_active", False):
-                        break
-                    elapsed_turn = time.time() - turn_start_time
-                    remaining_turn = max(0, turn_timeout - elapsed_turn)
-                    elapsed_game = time.time() - game_start_time
-                    remaining_game = max(0, game_max_duration - elapsed_game)
-                    
-                    await broadcast(room_id, {
-                        "type": "time_update",
-                        "turn_time_remaining": int(remaining_turn),
-                        "game_time_remaining": int(remaining_game),
-                        "game_elapsed_time": int(elapsed_game),
-                        "can_end_game": elapsed_game >= game_min_duration
-                    })
-            
-            # Inicia task de atualização de tempo
-            time_update_task = asyncio.create_task(send_time_updates())
-            
-            try:
-                while room.get("game_active", False):
-                    wait_timeout = turn_timeout if room.get("phase") == "turn" else 90
-                    await asyncio.wait_for(
-                        GAME_EVENTS[room_id]["player_action_event"].wait(),
-                        timeout=wait_timeout
-                    )
-                    break
-                time_update_task.cancel()  # Cancela atualizações se o jogador agiu
-            except asyncio.TimeoutError:
-                time_update_task.cancel()
-                if room.get("phase") == "turn":
-                    await broadcast(room_id, {
-                        "type": "time_out", 
-                        "player": player_name,
-                        "turn_index": idx,
-                        "message": f"⏰ {player_name} não agiu a tempo. Turno passado automaticamente."
-                    })
-                    add_chat_message(room_id, "Sistema", f"⏰ {player_name} não agiu a tempo. Turno passado automaticamente.")
-                else:
-                    logger.warning(f"[TURN] room={room_id} phase={room.get('phase')} exceeded expected phase timeout; forcing next turn")
-                    set_phase(room_id, "turn")
-                
-        # Se o jogador se desconectou durante o turno dele
-        if not player_data.get("is_connected", True):
-            logger.info(f"⏭️ Turno de {player_name} encerrado devido à desconexão.")
-            
-        # Verifica condições de vitória após cada ação/timeout
+            if room.get("game_active", False):
+                await process_bot_turn(room_id, idx, player_data)
+        else:
+            outcome = await wait_human_turn(
+                room_id,
+                player_name=player_name,
+                turn_index=idx,
+                game_start_time=game_start_time,
+                game_max_duration=game_max_duration,
+                game_min_duration=game_min_duration,
+            )
+            if outcome == "ended" or not room.get("game_active", False):
+                break
+            if not player_data.get("is_connected", True):
+                logger.info(f"⏭️ Turno de {player_name} encerrado devido à desconexão.")
+
+        if not room.get("game_active", False):
+            break
+
         win_check = await check_win_conditions(room_id)
         if win_check.get("game_ended"):
             await finish_game(room_id, win_check)
             break
-                
-        # Avança para o próximo jogador
-        room["current_turn"] = (idx + 1) % len(participantes)
+
+        # Um único avanço, aqui e em mais nenhum lugar do turno.
+        next_id = complete_consumed_turn(room)
+        set_current_turn(room_id, next_id)
+        logger.info(f"[TURN] room={room_id} advance_once next={next_id}")
 
     room["game_active"] = False
 
@@ -2813,23 +2855,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
         "new_player": player_identifier
     })
     
-    # Inicializa eventos de jogo se necessário
-    if room_id not in GAME_EVENTS:
-        GAME_EVENTS[room_id] = {
-            "player_action_event": asyncio.Event(),
-            "current_player": 0
-        }
-    
-    # O jogo pode começar se tiver entre 6 e 12
-    num_atual = len(room.get("players", []))
-    
-    # O jogo pode começar se tiver entre 6 e 12
-    if not room.get("game_active") and 6 <= num_atual <= 12:
-        # Opcional: Você pode disparar o início automaticamente ao chegar em 12
-        # ou criar um comando "start" que o primeiro jogador envia
-        if num_atual == 12: 
-            asyncio.create_task(game_loop(room_id))
-    
+    # A partida não começa sozinha. A faixa oficial é 3 a 10 e o início é o comando start.
     # Hello e, em seguida, o snapshot da sala. Reconexão não recebe um segundo game_start.
     hello_event = build_hello_payload(
         room_id=room_id,
@@ -2898,12 +2924,11 @@ async def ws_room(websocket: WebSocket, room_id: str):
                         logger.info(f"🎮 Jogadores recebidos: {len(players_data)} ({sum(1 for p in players_data if p.get('isBot')) } bots)")
                     
                     num_atual = len(room.get("players", []))
-                    
-                    # ✅ CORREÇÃO: Validar número mínimo de jogadores
-                    if num_atual < 3:
+                    count_error = validate_player_count(num_atual)
+                    if count_error:
                         await send_ws_event(websocket, room_id, {
-                            "type": "error", 
-                            "message": f"Mínimo de 3 jogadores necessário. Atual: {num_atual}"
+                            "type": "error",
+                            "message": count_error,
                         })
                         continue
                     
@@ -3034,8 +3059,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                         continue
                         
                     logger.info(f"⏭️ Jogador {player_identifier} passou a vez na sala {room_id}")
-                    if room_id in GAME_EVENTS:
-                        GAME_EVENTS[room_id]["player_action_event"].set()
+                    signal_turn(room_id, "pass")
 
                 elif msg_type == "interrogar":
                     target_id = resolve_player_id(room, data.get("target") or data.get("target_id"))
@@ -3310,8 +3334,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
             # Limpa apenas lobbies inativos. Durante a troca Lobby -> Game há um
             # pequeno intervalo sem sockets que não pode encerrar a partida.
             del CONNECTIONS[room_id]
-            if room_id in GAME_EVENTS:
-                del GAME_EVENTS[room_id]
+            forget_turn_gate(room_id)
             if room_id in CONNECTION_PLAYERS:
                 del CONNECTION_PLAYERS[room_id]
             reset_seq(room_id)

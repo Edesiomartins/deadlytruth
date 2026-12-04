@@ -156,9 +156,15 @@ function GameRoom() {
             
             case "turn_start":
                 console.log("🎯 Novo turno:", message.player_name);
-                setGameState(message.phase || "turn");
-                setActiveAccusation(null);
-                setVotingActive(false);
+                {
+                const nextPhase = message.phase || "turn";
+                const subphase = nextPhase === "defense" || nextPhase === "voting" || nextPhase === "interrogation";
+                setGameState(nextPhase);
+                if (!subphase) {
+                    setActiveAccusation(null);
+                    setVotingActive(false);
+                }
+                }
                 
                 // ✅ CRÍTICO: Usar player_id, não turnoAtual
                 const newTurnoId = String(message.player_id || message.turnoAtual || message.player_identifier || "");
@@ -298,6 +304,9 @@ function GameRoom() {
                 break;
             
             case "time_update":
+                if (message.phase === "defense" || message.phase === "voting" || message.phase === "interrogation") {
+                    setGameState(message.phase);
+                }
                 if (message.turn_time_remaining !== undefined) {
                     setTurnTimeRemaining(message.turn_time_remaining);
                 }
@@ -369,6 +378,10 @@ function GameRoom() {
             }
 
             case "interrogation_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("interrogation");
                 setActiveInterrogation({
                     interrogator: message.interrogator_id,
@@ -404,6 +417,10 @@ function GameRoom() {
                 break;
 
             case "accusation_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("defense");
                 setVotingActive(false);
                 setHasVoted(false);
@@ -418,6 +435,10 @@ function GameRoom() {
                 break;
 
             case "voting_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("voting");
                 setVotingActive(true);
                 setHasVoted(false);

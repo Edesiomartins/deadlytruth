@@ -165,10 +165,6 @@ async def test_server_broadcasts_use_only_canonical_v1_events(monkeypatch: pytes
     monkeypatch.setattr(main.asyncio, "create_task", _noop_create_task)
 
     main.CONNECTIONS[room_id] = [fake_ws]
-    main.GAME_EVENTS[room_id] = {
-        "player_action_event": asyncio.Event(),
-        "current_player": 0,
-    }
     main.ROOMS[room_id] = {
         "room_id": room_id,
         "phase": "turn",
@@ -238,5 +234,4 @@ async def test_server_broadcasts_use_only_canonical_v1_events(monkeypatch: pytes
     finally:
         main.CONNECTIONS.pop(room_id, None)
         main.ROOMS.pop(room_id, None)
-        main.GAME_EVENTS.pop(room_id, None)
         reset_seq(room_id)
