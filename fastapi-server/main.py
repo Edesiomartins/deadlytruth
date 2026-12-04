@@ -93,6 +93,12 @@ from game.protocol import (
     wrap_event,
 )
 from game.payloads import build_game_end_payload, build_turn_start_payload
+from game.player_ids import (
+    allocate_player_id,
+    build_hello_payload,
+    find_player_for_session,
+    preserve_session_fields,
+)
 from game.snapshot import build_join_sequence, build_snapshot, strip_private_fields
 
 # Turn lock security
@@ -1278,15 +1284,20 @@ def get_player_by_id(room, player_id):
 
 
 def resolve_player_id(room, identifier):
-    """Resolve nome, id antigo ou numeric_id para o id oficial string."""
+    """Resolve o id oficial. Apelido ambíguo não escolhe outro jogador."""
     if identifier is None:
         return ""
     ident = str(identifier)
-    for p in room.get("players", []):
-        if not isinstance(p, dict):
-            continue
-        if ident in {str(p.get("id")), str(p.get("name")), str(p.get("numeric_id"))}:
-            return str(p.get("id"))
+    players = [p for p in room.get("players", []) if isinstance(p, dict)]
+    by_id = [p for p in players if str(p.get("id")) == ident]
+    if len(by_id) == 1:
+        return str(by_id[0].get("id"))
+    by_alias = [
+        p for p in players
+        if ident in {str(p.get("name")), str(p.get("numeric_id"))}
+    ]
+    if len(by_alias) == 1:
+        return str(by_alias[0].get("id"))
     return ident
 
 
@@ -2747,57 +2758,53 @@ async def ws_room(websocket: WebSocket, room_id: str):
     # Adiciona jogador à lista (limite de 12 jogadores)
     room = ROOMS[room_id]
     
-    # ✅ CORREÇÃO: Garantir que player_identifier seja sempre string
+    # Apelido é só exibição. O id oficial é string estável e a reconexão usa o e-mail.
     player_identifier = str(user_nickname or (user_email.split("@")[0] if user_email else f"Jogador {len(room.get('players', [])) + 1}"))
-    
-    logger.info(f"🔌 WebSocket conectado: {websocket.client.host if websocket.client else 'N/A'}:{websocket.client.port if websocket.client else 'N/A'} para sala {room_id}, player: {player_identifier}")
-    
-    # Verifica se o jogador já está na lista
-    existing_player = None
-    player_numeric_id = None
-    for idx, p in enumerate(room.get("players", [])):
-        if isinstance(p, dict):
-            if str(p.get("name", "")) == player_identifier or str(p.get("id", "")) == player_identifier:
-                existing_player = p
-                # ✅ Extrair ID numérico do jogador existente
-                player_numeric_id = p.get("numeric_id", idx + 1)
-                break
-    
-    # Se não existe, adiciona à lista
+    logger.info(f"🔌 WebSocket conectado para sala {room_id}, player: {player_identifier}")
+
+    existing_player = find_player_for_session(
+        room.get("players", []),
+        email=user_email,
+        nickname=player_identifier,
+    )
     if not existing_player:
-        # ✅ CORREÇÃO: Criar ID numérico baseado no índice (1, 2, 3, ...)
-        player_numeric_id = len(room.get("players", [])) + 1
+        new_id = allocate_player_id(room.get("players", []))
+        try:
+            numeric_id = int(new_id)
+        except ValueError:
+            numeric_id = len(room.get("players", [])) + 1
         player_data = {
-            "id": str(player_numeric_id),
-            "name": str(player_identifier),  # ✅ Nome do jogador
-            "numeric_id": player_numeric_id,  # ✅ ID NUMÉRICO (1, 2, 3, ...)
+            "id": new_id,
+            "name": str(player_identifier),
+            "numeric_id": numeric_id,
             "status": "alive",
             "isBot": False,
             "is_bot": False,
             "is_killer": False,
             "is_connected": True,
-            "email": user_email
+            "email": user_email,
         }
-        if "players" not in room:
-            room["players"] = []
-        room["players"].append(player_data)
-        logger.info(f"✅ Jogador {player_identifier} adicionado à sala {room_id} com ID numérico: {player_numeric_id}")
+        room.setdefault("players", []).append(player_data)
+        logger.info(f"✅ Jogador {player_identifier} entrou na sala {room_id} com player_id {new_id}")
     else:
-        # ✅ CORREÇÃO: Se o jogador já existe, marca como reconectado
         existing_player["is_connected"] = True
         existing_player["disconnect_time"] = None
-        # Garante que tem numeric_id
         if "numeric_id" not in existing_player:
-            existing_player["numeric_id"] = player_numeric_id or (room.get("players", []).index(existing_player) + 1)
-        player_numeric_id = existing_player.get("numeric_id", player_numeric_id)
-        logger.info(f"🔄 Jogador {player_identifier} reconectado na sala {room_id} com ID numérico: {player_numeric_id}")
+            try:
+                existing_player["numeric_id"] = int(existing_player.get("id"))
+            except (TypeError, ValueError):
+                existing_player["numeric_id"] = len(room.get("players", []))
+        player_data = existing_player
+        logger.info(f"🔄 Jogador {player_identifier} reconectado na sala {room_id} com player_id {existing_player.get('id')}")
+
+    connected_player = player_data
+    official_id = str(connected_player.get("id"))
+    official_player_id = official_id
     CONNECTION_PLAYERS.setdefault(room_id, {})[id(websocket)] = {
-        "id": str(existing_player.get("id") if existing_player else player_data.get("id")),
-        "name": str(player_identifier),
+        "id": official_id,
+        "name": str(connected_player.get("name") or player_identifier),
     }
-    
-    # Registra o jogador no game_state
-    register_player(room_id, player_identifier)
+    register_player(room_id, official_id)
     
     # Notifica todos os jogadores sobre a atualização da lista
     await broadcast(room_id, {
@@ -2823,34 +2830,19 @@ async def ws_room(websocket: WebSocket, room_id: str):
         if num_atual == 12: 
             asyncio.create_task(game_loop(room_id))
     
-    # ✅ CORREÇÃO: Enviar player_id NUMÉRICO no "hello"
-    # Garante que player_numeric_id está definido
-    if player_numeric_id is None:
-        # Busca o ID numérico do jogador na lista
-        for idx, p in enumerate(room.get("players", [])):
-            if isinstance(p, dict) and (str(p.get("name", "")) == player_identifier or str(p.get("id", "")) == player_identifier):
-                player_numeric_id = p.get("numeric_id", idx + 1)
-                break
-        if player_numeric_id is None:
-            player_numeric_id = len(room.get("players", []))
-    
     # Hello e, em seguida, o snapshot da sala. Reconexão não recebe um segundo game_start.
-    connected_player = existing_player if existing_player else player_data
-    official_id = str(connected_player.get("id"))
-    hello_event = {
-        "type": "hello",
-        "payload": {
-            "room_id": room_id,
-            "player_id": player_numeric_id,  # ✅ ID NUMÉRICO (1, 2, 3, ...)
-            "player_name": player_identifier,  # ✅ Nome do jogador
-            "players": len(CONNECTIONS[room_id]),
-            "total_players": len(room.get("players", [])),
-            "case": strip_private_fields(room.get("case") if isinstance(room.get("case"), dict) else {}),
-            "current_turn": room.get("current_turn", 0),
-            "game_active": room.get("game_active", False)
-        },
-        "players_list": to_public_players(room.get("players", []))
-    }
+    hello_event = build_hello_payload(
+        room_id=room_id,
+        player_id=official_id,
+        player_name=str(connected_player.get("name") or player_identifier),
+        connection_count=len(CONNECTIONS[room_id]),
+        total_players=len(room.get("players", [])),
+        case=strip_private_fields(room.get("case") if isinstance(room.get("case"), dict) else {}),
+        current_turn_player_id=str(room.get("current_turn_player_id") or get_current_turn(room_id) or ""),
+        game_active=bool(room.get("game_active", False)),
+        players_list=to_public_players(room.get("players", [])),
+        turn_index=room.get("current_turn", 0),
+    )
     for join_event in build_join_sequence(
         room,
         official_id,
@@ -2859,7 +2851,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
     ):
         await send_ws_event(websocket, room_id, join_event)
 
-    logger.info(f"✅ Hello e snapshot enviados para {player_identifier} (id numérico {player_numeric_id})")
+    logger.info(f"✅ Hello e snapshot enviados para {player_identifier} (player_id {official_id})")
 
     if room.get("game_active") and connected_player and connected_player.get("is_killer") and not connected_player.get("is_bot"):
         await send_ws_event(websocket, room_id, {
@@ -2898,7 +2890,11 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     # Recebe a lista de jogadores (incluindo bots) do frontend
                     players_data = data.get("players", [])
                     if players_data:
-                        room["players"] = normalize_players(players_data)
+                        previous_players = list(room.get("players") or [])
+                        room["players"] = preserve_session_fields(
+                            previous_players,
+                            normalize_players(players_data),
+                        )
                         logger.info(f"🎮 Jogadores recebidos: {len(players_data)} ({sum(1 for p in players_data if p.get('isBot')) } bots)")
                     
                     num_atual = len(room.get("players", []))
@@ -2962,7 +2958,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                         player_identifier = player_identifier or f"Jogador {len(room.get('players', []))}"
                     
                     # Verifica se é o turno do jogador antes de processar
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     is_turn, turn_error_msg = is_player_turn(room_id, actor_id)
                     if not is_turn:
                         await send_ws_event(websocket, room_id, {
@@ -2998,7 +2994,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     else:
                         player_identifier = player_identifier or f"Jogador {len(room.get('players', []))}"
                     
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     result = await start_accusation(room_id, actor_id, accused_id)
                     if not result.get("success"):
                         await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
@@ -3013,7 +3009,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     else:
                         player_identifier = player_identifier or f"Jogador {len(room.get('players', []))}"
                     
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     result = await register_vote(room_id, actor_id, vote)
                     if not result.get("success"):
                         await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
@@ -3028,7 +3024,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                         player_identifier = player_identifier or f"Jogador {len(room.get('players', []))}"
                         
                     # Verifica se é o turno do jogador
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     is_turn, turn_error_msg = is_player_turn(room_id, actor_id)
                     if not is_turn:
                         await send_ws_event(websocket, room_id, {
@@ -3060,7 +3056,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     else:
                         player_identifier = player_identifier or f"Jogador {len(room.get('players', []))}"
                         
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     result = await start_interrogation_phase(room_id, actor_id, target_id, question_text)
                     if not result.get("success"):
                         await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
@@ -3082,7 +3078,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     else:
                         player_identifier = player_identifier or f"Jogador {len(room.get('players', []))}"
                         
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     active_interrogation = room.get("active_interrogation")
                     target_id = active_interrogation.get("target_id") if active_interrogation else None
                     
@@ -3105,7 +3101,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                     await submit_interrogation_result(room_id, actor_id, response_text)
 
                 elif msg_type == "defesa_acusacao":
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     defense_text = data.get("message") or data.get("text")
                     if not defense_text:
                         await send_ws_event(websocket, room_id, {"type": "error", "message": "⛔ A defesa não pode ser vazia."})
@@ -3130,7 +3126,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
                             player_identifier = sender_label
                     
                     # Verifica se o jogador está morto
-                    actor_id = resolve_player_id(room, player_identifier)
+                    actor_id = official_player_id
                     actor_player = get_player_by_id(room, actor_id)
                     if not actor_player or actor_player.get("status") != "alive":
                         await send_ws_event(websocket, room_id, {
@@ -3271,14 +3267,15 @@ async def ws_room(websocket: WebSocket, room_id: str):
             disconnected_player = None
             
             for p in players:
-                if isinstance(p, dict):
-                    if p.get("name") == player_identifier or p.get("email") == user_email:
-                        disconnected_player = p
-                        # Marca como desconectado, mas mantém na lista
-                        p["is_connected"] = False
-                        p["disconnect_time"] = time.time()
-                        p["status"] = p.get("status", "alive")  # Mantém status (alive/dead)
-                        break
+                if not isinstance(p, dict):
+                    continue
+                same_email = user_email and str(p.get("email") or "").lower() == str(user_email).lower()
+                if same_email or str(p.get("id")) == official_player_id:
+                    disconnected_player = p
+                    p["is_connected"] = False
+                    p["disconnect_time"] = time.time()
+                    p["status"] = p.get("status", "alive")
+                    break
 
             # A navegação Lobby -> Game troca de componente e, portanto, de
             # WebSocket. Damos uma pequena janela para a nova conexão assumir

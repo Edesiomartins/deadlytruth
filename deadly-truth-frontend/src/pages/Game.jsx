@@ -15,7 +15,7 @@ function GameRoom() {
     const { connected, status, send, subscribe } = useGameSocket();
     
     // ✅ ESTADO DO JOGO
-    const [myPlayerId, setMyPlayerId] = useState(null);  // ID numérico (1, 2, 3)
+    const [myPlayerId, setMyPlayerId] = useState(null);  // player_id oficial (string estável)
     const [myPlayerName, setMyPlayerName] = useState(null);  // Nome do jogador
     const [currentTurnPlayerId, setCurrentTurnPlayerId] = useState(null);
     const [players, setPlayers] = useState([]);
@@ -93,16 +93,9 @@ function GameRoom() {
         switch (message.type) {
             case "hello":
                 console.log("👋 Conectado à sala", message);
-                // ✅ CORREÇÃO: Extrair player_id NUMÉRICO do payload
-                if (message.payload?.player_id) {
-                    // player_id agora é numérico (1, 2, 3, ...)
-                    setMyPlayerId(String(message.payload.player_id));
-                    console.log("✅ Seu ID numérico:", message.payload.player_id);
-                }
-                // Também pode vir diretamente
-                if (message.player_id) {
-                    setMyPlayerId(String(message.player_id));
-                    console.log("✅ Seu ID (direto):", message.player_id);
+                const officialId = message.player_id ?? message.payload?.player_id;
+                if (officialId !== undefined && officialId !== null && officialId !== "") {
+                    setMyPlayerId(String(officialId));
                 }
                 // ✅ Salvar também o nome do jogador
                 if (message.payload?.player_name) {
@@ -119,9 +112,9 @@ function GameRoom() {
                 if (message.case || message.payload?.case) {
                     setCaso(message.case || message.payload.case);
                 }
-                // O current_turn legado é um índice, não um ID de jogador.
-                if (message.current_turn_player_id) {
-                    setCurrentTurnPlayerId(String(message.current_turn_player_id));
+                const helloTurnId = message.current_turn_player_id || message.payload?.current_turn_player_id;
+                if (helloTurnId) {
+                    setCurrentTurnPlayerId(String(helloTurnId));
                 }
                 break;
 
