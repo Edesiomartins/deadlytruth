@@ -10,6 +10,8 @@ from __future__ import annotations
 import time
 from typing import Any, Iterable
 
+from game.snapshot import strip_private_fields
+
 PROTOCOL_VERSION: int = 1
 
 CANONICAL_EVENT_TYPES: frozenset[str] = frozenset(
@@ -200,7 +202,7 @@ def build_game_start_payload(
         "type": "game_start",
         "status": "game_started",
         "phase": phase or "intro",
-        "case": case if isinstance(case, dict) else {},
+        "case": strip_private_fields(case) if isinstance(case, dict) else {},
         "players": format_public_players_for_game_start(players),
         "current_turn_player_id": str(current_turn_player_id or ""),
         "game_duration_minutes": int(game_duration_minutes),

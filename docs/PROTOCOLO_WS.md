@@ -38,7 +38,7 @@ Toda mensagem enviada pelo servidor (broadcast ou privada) utiliza um envelope J
 | `pista` | Broadcast | `text` | Publica uma pista inicial ou forense para toda a sala. |
 | `players_update` | Broadcast | `players` (lista pública sanitizada, sem `is_killer`/`email`) | Atualiza lista de jogadores. Opcionais: `new_player`, `removed_player`, `disconnected_player`, `message`. |
 | `you_are_killer` | **Privado (apenas assassino)** | `player_id`, `player_name`, `message`, `secret` (`true`) | Revela o papel secreto exclusivamente ao jogador assassino. Nunca deve ir em broadcast. |
-| `turn_start` | Broadcast | `phase`, `player_id`, `player_name`, `turn_index`, `time_limit`, `game_time_remaining`, `game_elapsed_time`, `can_end_game`, `is_bot` | Inicia o turno de um jogador. *(Observação: a remoção de `is_killer` deste broadcast será tratada na fase específica de segurança do loop.)* |
+| `turn_start` | Broadcast | `phase`, `player_id`, `player_name`, `turn_index`, `time_limit`, `game_time_remaining`, `game_elapsed_time`, `can_end_game`, `is_bot` | Inicia o turno de um jogador. Não inclui `is_killer`, `email` nem `killer_id`. |
 | `time_update` | Broadcast | `turn_time_remaining`, `game_time_remaining`, `game_elapsed_time`, `can_end_game` | Atualização periódica dos temporizadores de turno e de partida. |
 | `time_out` | Broadcast | `player`, `turn_index`, `message` | Informa que o tempo do turno atual esgotou e a vez foi passada. |
 | `player_message` | Broadcast | `player`, `message`, `dead` (`bool`) | Mensagem de chat de jogador humano ou bot. Opcionais: `ai_source`, `ai_model`. |

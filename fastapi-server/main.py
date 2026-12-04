@@ -92,7 +92,8 @@ from game.protocol import (
     reset_seq,
     wrap_event,
 )
-from game.snapshot import build_join_sequence, build_snapshot
+from game.payloads import build_game_end_payload, build_turn_start_payload
+from game.snapshot import build_join_sequence, build_snapshot, strip_private_fields
 
 # Turn lock security
 _turn_locks: dict[str, dict] = {}  # {room_id: {"player_id": "...", "locked_at": float, "action_taken": bool}}
@@ -1174,7 +1175,7 @@ async def broadcast(room_id: str, message: dict):
 # ======== Sanitização de dados (anticheat) ========
 # Campos que NUNCA podem ser enviados em broadcast: revelam o assassino
 # ou expõem dados pessoais (email) de outros jogadores.
-_PRIVATE_PLAYER_FIELDS = {"is_killer", "email"}
+_PRIVATE_PLAYER_FIELDS = {"is_killer", "email", "killer_id"}
 
 
 def to_public_player(player) -> dict:
@@ -1342,18 +1343,8 @@ def _player_public_name(room, player_id):
 
 
 async def send_private_message(room_id: str, player_id: str, message: dict):
-    """Envia mensagem privada para um jogador específico"""
-    # Encontra o WebSocket do jogador pelo player_id ou nome
-    if room_id in CONNECTIONS:
-        envelope = wrap_event(room_id, message)
-        serialized = json.dumps(envelope)
-        for ws in CONNECTIONS[room_id]:
-            # Nota: Precisamos mapear player_id para websocket
-            # Por enquanto, enviaremos para todos e o frontend filtra
-            try:
-                await ws.send_text(serialized)
-            except:
-                pass
+    """Envia mensagem só ao socket do jogador. Não faz broadcast."""
+    await send_private_to_player(room_id, player_id, message)
 
 
 def generate_clue_from_murder(victim_name: str, victim_info: dict, case_context: dict) -> str:
@@ -1817,14 +1808,13 @@ async def finish_game(room_id: str, result: dict):
     if not room:
         return
     killer = next((p for p in room.get("players", []) if isinstance(p, dict) and p.get("is_killer")), None)
-    payload = {
-        "type": "game_end",
-        "winner": result.get("winner"),
-        "winner_name": result.get("winner_name"),
-        "reason": result.get("reason"),
-        "killer_id": result.get("killer_id") or (str(killer.get("id")) if killer else ""),
-        "killer_name": result.get("killer_name") or (killer.get("name") if killer else ""),
-    }
+    payload = build_game_end_payload(
+        winner=result.get("winner"),
+        winner_name=result.get("winner_name"),
+        reason=result.get("reason"),
+        killer_id=result.get("killer_id") or (str(killer.get("id")) if killer else ""),
+        killer_name=result.get("killer_name") or (killer.get("name") if killer else ""),
+    )
     set_phase(room_id, "ended")
     room["game_active"] = False
     await broadcast(room_id, payload)
@@ -2604,23 +2594,18 @@ async def game_loop(room_id: str):
             player_identifier = str(player_id) if player_id else player_name
             logger.warning(f"⚠️ player_identifier estava vazio, definido para {player_identifier}")
             
-        # Envia início de turno
-        turn_payload = {
-            "type": "turn_start",
-            "phase": "turn",
-            "turnoAtual": str(player_identifier),
-            "player": player_name,
-            "player_name": player_name,
-            "player_id": str(player_id),
-            "player_identifier": str(player_identifier),
-            "turn_index": idx,
-            "time_limit": turn_timeout,
-            "game_time_remaining": int(game_time_remaining),
-            "game_elapsed_time": int(elapsed_time),
-            "can_end_game": can_end_game,
-            "is_bot": is_bot,
-            "is_killer": is_killer
-        }
+        # Envia início de turno. O papel secreto não entra no broadcast.
+        turn_payload = build_turn_start_payload(
+            player_id=str(player_id),
+            player_name=player_name,
+            turn_index=idx,
+            time_limit=turn_timeout,
+            game_time_remaining=int(game_time_remaining),
+            game_elapsed_time=int(elapsed_time),
+            can_end_game=can_end_game,
+            is_bot=is_bot,
+            is_killer=is_killer,
+        )
         
         logger.info(f"📤 Enviando turn_start: turnoAtual={turn_payload['turnoAtual']}, player={player_name}")
         logger.info(f"[TURN] room={room_id} player_id={player_identifier} name={player_name}")
@@ -2860,7 +2845,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
             "player_name": player_identifier,  # ✅ Nome do jogador
             "players": len(CONNECTIONS[room_id]),
             "total_players": len(room.get("players", [])),
-            "case": room.get("case"),
+            "case": strip_private_fields(room.get("case") if isinstance(room.get("case"), dict) else {}),
             "current_turn": room.get("current_turn", 0),
             "game_active": room.get("game_active", False)
         },

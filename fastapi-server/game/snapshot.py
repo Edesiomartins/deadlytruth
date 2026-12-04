@@ -31,6 +31,11 @@ def forbidden_public_keys(value: Any) -> list[str]:
     return found
 
 
+def strip_private_fields(value: Any) -> Any:
+    """Cópia pública: remove `is_killer`, `email` e `killer_id` em qualquer nível."""
+    return _strip_private(value)
+
+
 def _strip_private(value: Any) -> Any:
     if isinstance(value, dict):
         return {
