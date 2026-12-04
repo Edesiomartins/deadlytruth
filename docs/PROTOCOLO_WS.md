@@ -33,10 +33,11 @@ Toda mensagem enviada pelo servidor (broadcast ou privada) utiliza um envelope J
 | `hello` | Privado (conexão atual) | `player_id` (string estável, não o índice da lista), `player_name`, `current_turn_player_id`, `payload` (os mesmos ids, mais `room_id`, `players`, `total_players`, `case`, `game_active`), `players_list` | Handshake ao conectar. O apelido é só exibição. Reconectar com o mesmo e-mail devolve o mesmo `player_id`. |
 | `snapshot` | Privado (um por conexão) | `phase`, `current_turn_player_id` (id oficial, nunca o índice), `deadlines` (`turn_time_remaining`, `game_time_remaining`, `phase_deadline`), `case` (público), `my_clues` (lista; vazia até as pistas privadas da fase 1.2), `active_accusation`, `active_interrogation`, `you_are_killer` (booleano só deste destinatário), `game_active`. `players` só quando a sala já tem a lista. | Fotografia autoritativa para hidratar ou reconectar. Substitui o `game_start` de late-join. Não contém `is_killer`, `email` nem `killer_id`. |
 | `game_starting` | Privado ou Broadcast | `message`, `status` | Avisa que a partida está sendo preparada ou que o Mestre está gerando o caso. |
-| `game_start` | Broadcast (início da partida) | `status`, `phase`, `case` (`dict`), `players` (lista pública sanitizada), `current_turn_player_id`, `game_duration_minutes`, `timestamp`, `late_join` (`bool`) | Anuncia o início da partida no formato plano. Quem entra ou reconecta no meio da partida **não** recebe outro `game_start`: o estado vem no `snapshot` enviado logo após o `hello`. |
+| `game_start` | Broadcast (início da partida) | `status`, `phase`, `case` (`dict` público, sem `culpado_id` nem `pistas_iniciais`), `players` (lista pública sanitizada), `current_turn_player_id`, `game_duration_minutes`, `timestamp`, `late_join` (`bool`), `mode` (`classico` ou `relampago`), `turn_timeout` | Anuncia o início da partida no formato plano. Quem entra ou reconecta no meio da partida **não** recebe outro `game_start`: o estado vem no `snapshot` enviado logo após o `hello`. No relâmpago o caso é pronto (sem IA), o turno dura 30 s e a partida acaba em 12 min ou 3 rodadas. |
 | `caso` | Broadcast | `text` (JSON string do caso estruturado) | Envia o texto/objeto serializado do caso gerado pelo Mestre. |
-| `pista` | Broadcast | `text` | Publica uma pista inicial ou forense para toda a sala. |
+| `pista` | Broadcast | `text` | Publica uma pista pública (evidência da cena ou pista compartilhada com todos). Opcional: `shared_by`. |
 | `players_update` | Broadcast | `players` (lista pública sanitizada, sem `is_killer`/`email`) | Atualiza lista de jogadores. Opcionais: `new_player`, `removed_player`, `disconnected_player`, `message`. |
+| `pista_privada` | **Privado** | `text`, `owner_id` (opcional: `from_player_id`) | Entrega uma pista só ao destinatário. Não vai em broadcast. |
 | `you_are_killer` | **Privado (apenas assassino)** | `player_id`, `player_name`, `message`, `secret` (`true`) | Revela o papel secreto exclusivamente ao jogador assassino. Nunca deve ir em broadcast. |
 | `turn_start` | Broadcast | `phase`, `player_id`, `player_name`, `turn_index`, `time_limit`, `game_time_remaining`, `game_elapsed_time`, `can_end_game`, `is_bot` | Inicia o turno de um jogador. Não inclui `is_killer`, `email` nem `killer_id`. |
 | `time_update` | Broadcast | `turn_time_remaining`, `game_time_remaining`, `game_elapsed_time`, `can_end_game` (opcional: `phase`) | Atualização periódica dos temporizadores. Durante interrogatório, defesa ou votação o prazo do turno fica pausado e este evento não apaga a subfase. |
@@ -82,7 +83,9 @@ Os eventos abaixo foram descontinuados no servidor (`LEGACY_EVENT_TYPES` em `fas
 ## 4. Referência: Comandos Cliente → Servidor (inalterados na F0.2)
 
 Os comandos recebidos pelo servidor em `/ws/{room_id}` permanecem compatíveis:
-- `start`
+- `start` (`mode`: `classico` ou `relampago`; `cenario` opcional; `use_ai_case` só tem efeito no clássico)
+- `compartilhar_pista` (`text`, `target`: id do jogador ou `todos`). Só na fase `turn`, no próprio turno, e só com uma pista que já está em `my_clues`. Alvo individual não revela o texto aos demais.
+- `investigar` (`comodo`: id do cômodo). Só na fase `turn`, no próprio turno, estando vivo. Consome o turno. No máximo uma pista nova por cômodo por rodada; a pista volta em `pista_privada`. A lista `comodos` (com `investigated`) vem no `game_start`, no `snapshot` e na mensagem pública que anuncia a busca, sem o texto da pista.
 - `message` / `action`
 - `pass_turn` / `passar_vez`
 - `kill` / `kill_player`

@@ -108,6 +108,8 @@ from game.legacy_votes import advance_turn_on_disconnect
 from game.loop import game_loop
 from game.messaging import _player_public_name, broadcast, get_player_by_id, normalize_players, resolve_player_id, send_ws_event, to_public_players
 from game.phases import register_vote, start_accusation, start_interrogation_phase, submit_defense, submit_interrogation_result
+from game.investigation import perform_investigation
+from game.private_clues import share_private_clue
 from game.rules import is_player_turn, kill_player
 
 async def client_session_loop(websocket, room_id, room, user_email, user_nickname, player_identifier, official_player_id):
@@ -139,6 +141,14 @@ async def client_session_loop(websocket, room_id, room, user_email, user_nicknam
                         )
                         logger.info(f"🎮 Jogadores recebidos: {len(players_data)} ({sum(1 for p in players_data if p.get('isBot')) } bots)")
                     
+                    mode = str(data.get("mode") or "classico")
+                    room["mode"] = mode if mode in {"relampago", "classico"} else "classico"
+                    room["use_ai_case"] = bool(data.get("use_ai_case")) and room["mode"] != "relampago"
+                    if isinstance(data.get("cenario"), str) and data.get("cenario").strip():
+                        room["cenario"] = data["cenario"].strip()
+                    if isinstance(data.get("nivel"), str) and data.get("nivel").strip():
+                        room["nivel"] = data["nivel"].strip()
+
                     num_atual = len(room.get("players", []))
                     count_error = validate_player_count(num_atual)
                     if count_error:
@@ -216,6 +226,22 @@ async def client_session_loop(websocket, room_id, room, user_email, user_nicknam
                             "message": result.get("message", "Erro ao executar assassinato")
                         })
                 
+                elif msg_type == "investigar":
+                    place_id = data.get("comodo") or data.get("place_id") or data.get("room")
+                    await perform_investigation(
+                        room_id, room, official_player_id, player_identifier, str(place_id or ""), websocket,
+                    )
+
+                elif msg_type == "compartilhar_pista":
+                    clue_text = data.get("text") or data.get("clue")
+                    target = data.get("target") or data.get("target_id") or "todos"
+                    if not clue_text:
+                        await send_ws_event(websocket, room_id, {"type": "error", "message": "Escolha uma pista para compartilhar."})
+                        continue
+                    result = await share_private_clue(room_id, official_player_id, str(clue_text), str(target))
+                    if not result.get("success"):
+                        await send_ws_event(websocket, room_id, {"type": "error", "message": result.get("message")})
+
                 elif msg_type == "acusar" or (msg_type == "action" and data.get("action") == "acusar"):
                     # Ação de acusar um suspeito
                     accused_id = resolve_player_id(room, data.get("target") or data.get("target_id") or data.get("accused"))
