@@ -228,7 +228,7 @@ async def ws_room(websocket: WebSocket, room_id: str):
         room,
         official_id,
         hello=hello_event,
-        my_clues=get_all_clues_list(room_id),
+        my_clues=(room.get("private_clues") or {}).get(official_id, []),
     ):
         await send_ws_event(websocket, room_id, join_event)
 

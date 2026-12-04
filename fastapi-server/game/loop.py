@@ -309,7 +309,7 @@ async def game_loop(room_id: str):
     # IMPORTANTE: Envia como string JSON para o handler "caso" no frontend
     await broadcast(room_id, {
         "type": "caso",
-        "text": json.dumps(case_data)  # Envia como JSON string do objeto processado
+        "text": json.dumps(room.get("case") or to_public_case(case_data))
     })
     
     # Log para debug
@@ -328,6 +328,9 @@ async def game_loop(room_id: str):
             "text": evidencia
         })
     
+    from game.private_clues import deliver_private_clues
+    await deliver_private_clues(room_id)
+
     # Envia pistas extraídas automaticamente e propaga para bots
     for pista in frases_importantes:
         for p in participantes:
