@@ -139,6 +139,14 @@ async def client_session_loop(websocket, room_id, room, user_email, user_nicknam
                         )
                         logger.info(f"🎮 Jogadores recebidos: {len(players_data)} ({sum(1 for p in players_data if p.get('isBot')) } bots)")
                     
+                    mode = str(data.get("mode") or "classico")
+                    room["mode"] = mode if mode in {"relampago", "classico"} else "classico"
+                    room["use_ai_case"] = bool(data.get("use_ai_case")) and room["mode"] != "relampago"
+                    if isinstance(data.get("cenario"), str) and data.get("cenario").strip():
+                        room["cenario"] = data["cenario"].strip()
+                    if isinstance(data.get("nivel"), str) and data.get("nivel").strip():
+                        room["nivel"] = data["nivel"].strip()
+
                     num_atual = len(room.get("players", []))
                     count_error = validate_player_count(num_atual)
                     if count_error:

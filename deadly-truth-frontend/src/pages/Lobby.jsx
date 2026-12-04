@@ -20,6 +20,9 @@ export default function Lobby() {
   ]);
   
   const [newMessage, setNewMessage] = useState("");
+  const [gameMode, setGameMode] = useState("classico");
+  const [cenario, setCenario] = useState("Hotel-Cassino");
+  const cenarios = ["Hotel-Cassino", "Mansão", "Praia", "Parque", "Teatro"];
 
   // Função para salvar nickname
   const handleSaveNickname = async () => {
@@ -172,6 +175,8 @@ export default function Lobby() {
     
     const startMessage = {
       type: "start",
+      mode: gameMode,
+      cenario,
       players: players.map((player, idx) => ({
         ...player,
         id: String(player.id ?? idx + 1),
@@ -389,6 +394,41 @@ export default function Lobby() {
                     <div className="text-3xl font-bold text-mediumGray font-cinzel">10</div>
                     <div className="text-xs text-mediumGray uppercase tracking-wider font-roboto">Máximo</div>
                   </div>
+                </div>
+
+                <div className="mb-6 text-left">
+                  <p className="text-xs uppercase tracking-wider text-accentRed/70 mb-2 font-roboto">Modo</p>
+                  <div className="grid grid-cols-2 gap-3 mb-3">
+                    <button
+                      type="button"
+                      onClick={() => setGameMode("classico")}
+                      className={`px-3 py-2 rounded-lg border text-sm font-roboto ${gameMode === "classico" ? "bg-primaryRed/40 border-accentRed text-white" : "bg-darkGray/60 border-accentRed/30 text-accentRed"}`}
+                    >
+                      Clássico
+                      <span className="block text-[10px] opacity-70">60 s · 120 min</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGameMode("relampago")}
+                      className={`px-3 py-2 rounded-lg border text-sm font-roboto ${gameMode === "relampago" ? "bg-primaryRed/40 border-accentRed text-white" : "bg-darkGray/60 border-accentRed/30 text-accentRed"}`}
+                    >
+                      Relâmpago
+                      <span className="block text-[10px] opacity-70">30 s · 12 min</span>
+                    </button>
+                  </div>
+                  <label className="text-xs uppercase tracking-wider text-accentRed/70 font-roboto" htmlFor="cenario">
+                    Cenário
+                  </label>
+                  <select
+                    id="cenario"
+                    value={cenario}
+                    onChange={(event) => setCenario(event.target.value)}
+                    className="mt-2 w-full bg-darkGray/80 border border-accentRed/30 rounded-lg px-3 py-2 text-sm text-white font-roboto"
+                  >
+                    {cenarios.map((item) => (
+                      <option key={item} value={item}>{item}</option>
+                    ))}
+                  </select>
                 </div>
 
                 {/* Botões de Bots */}
