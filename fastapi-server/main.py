@@ -92,6 +92,7 @@ from game.protocol import (
     reset_seq,
     wrap_event,
 )
+from game.snapshot import build_join_sequence, build_snapshot
 
 # Turn lock security
 _turn_locks: dict[str, dict] = {}  # {room_id: {"player_id": "...", "locked_at": float, "action_taken": bool}}
@@ -1299,17 +1300,20 @@ def set_phase(room_id, phase):
 
 
 async def broadcast_game_state(room_id):
+    """Envia um snapshot personalizado para cada conexão (sem segredos de terceiros)."""
     room = ROOMS.get(room_id)
     if not room:
         return
-    await broadcast(room_id, {
-        "type": "snapshot",
-        "phase": room.get("phase", "lobby"),
-        "current_turn_player_id": str(room.get("current_turn_player_id") or ""),
-        "players": to_public_players(room.get("players", [])),
-        "active_accusation": room.get("active_accusation"),
-        "active_interrogation": room.get("active_interrogation"),
-    })
+    clues = get_all_clues_list(room_id)
+    mapping = CONNECTION_PLAYERS.get(room_id, {})
+    for ws in list(CONNECTIONS.get(room_id, [])):
+        conn = mapping.get(id(ws), {})
+        player_id = str(conn.get("id") or "")
+        snapshot = build_snapshot(room, player_id, my_clues=clues)
+        try:
+            await ws.send_text(json.dumps(wrap_event(room_id, snapshot)))
+        except Exception:
+            logger.warning("Falha ao enviar snapshot para a sala %s", room_id)
 
 
 async def send_private_to_player(room_id, player_id, message):
@@ -2587,6 +2591,7 @@ async def game_loop(room_id: str):
 
         # Atualiza o turno atual no game_state (sempre como string)
         room["current_turn_player_id"] = player_identifier
+        room["turn_deadline"] = time.time() + turn_timeout
         set_current_turn(room_id, player_identifier)
         flush_turn_to_db(room_id, player_identifier)
         set_phase(room_id, "turn")
@@ -2833,19 +2838,6 @@ async def ws_room(websocket: WebSocket, room_id: str):
         if num_atual == 12: 
             asyncio.create_task(game_loop(room_id))
     
-    # Se o jogo já estiver rolando, envia game_start no formato plano unificado (v1)
-    if room.get("game_active") and room.get("case"):
-        late_join_payload = build_game_start_payload(
-            case=room["case"],
-            players=room.get("players", []),
-            current_turn_player_id=str(room.get("current_turn_player_id") or get_current_turn(room_id) or ""),
-            phase=room.get("phase") or "turn",
-            game_duration_minutes=120,
-            late_join=True,
-            message="Você chegou tarde à cena do crime, mas a investigação continua!",
-        )
-        await send_ws_event(websocket, room_id, late_join_payload)
-    
     # ✅ CORREÇÃO: Enviar player_id NUMÉRICO no "hello"
     # Garante que player_numeric_id está definido
     if player_numeric_id is None:
@@ -2857,8 +2849,10 @@ async def ws_room(websocket: WebSocket, room_id: str):
         if player_numeric_id is None:
             player_numeric_id = len(room.get("players", []))
     
-    # Envia estado inicial com lista de jogadores
-    await send_ws_event(websocket, room_id, {
+    # Hello e, em seguida, o snapshot da sala. Reconexão não recebe um segundo game_start.
+    connected_player = existing_player if existing_player else player_data
+    official_id = str(connected_player.get("id"))
+    hello_event = {
         "type": "hello",
         "payload": {
             "room_id": room_id,
@@ -2870,12 +2864,18 @@ async def ws_room(websocket: WebSocket, room_id: str):
             "current_turn": room.get("current_turn", 0),
             "game_active": room.get("game_active", False)
         },
-        "players_list": to_public_players(room.get("players", []))  # Envia lista completa de jogadores (sanitizada)
-    })
-    
-    logger.info(f"✅ Hello enviado com player_id numérico: {player_numeric_id} para {player_identifier}")
+        "players_list": to_public_players(room.get("players", []))
+    }
+    for join_event in build_join_sequence(
+        room,
+        official_id,
+        hello=hello_event,
+        my_clues=get_all_clues_list(room_id),
+    ):
+        await send_ws_event(websocket, room_id, join_event)
 
-    connected_player = existing_player if existing_player else player_data
+    logger.info(f"✅ Hello e snapshot enviados para {player_identifier} (id numérico {player_numeric_id})")
+
     if room.get("game_active") and connected_player and connected_player.get("is_killer") and not connected_player.get("is_bot"):
         await send_ws_event(websocket, room_id, {
             "type": "you_are_killer",

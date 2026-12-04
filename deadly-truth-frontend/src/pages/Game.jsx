@@ -316,28 +316,64 @@ function GameRoom() {
                 }
                 break;
 
-            case "snapshot":
-                setGameState(message.phase || "turn");
-                setVotingActive(message.phase === "voting");
-                if (message.current_turn_player_id !== undefined) {
-                    setCurrentTurnPlayerId(String(message.current_turn_player_id ?? ""));
+            case "snapshot": {
+                // Campo ausente não apaga o que a tela já mostrou (lista, caso, pistas).
+                if (message.phase) {
+                    setGameState(message.phase);
+                }
+                if (message.phase === "voting") {
+                    setVotingActive(true);
+                } else if (message.phase === "defense" || message.phase === "turn" || message.phase === "ended") {
+                    setVotingActive(message.phase === "voting");
+                }
+                if (message.current_turn_player_id !== undefined && message.current_turn_player_id !== null && message.current_turn_player_id !== "") {
+                    const turnId = String(message.current_turn_player_id);
+                    setCurrentTurnPlayerId(turnId);
+                    if (Array.isArray(message.players)) {
+                        const current = normalizePlayers(message.players).find((player) => player.id === turnId);
+                        if (current?.name) setCurrentPlayerName(current.name);
+                    }
                 }
                 if (Array.isArray(message.players)) {
                     setPlayers(normalizePlayers(message.players));
                 }
-                if (message.active_accusation !== undefined) {
-                    setActiveAccusation(message.active_accusation);
-                    setAccusedPlayerName(String(message.active_accusation?.accused_id ?? ""));
-                    setAccuserPlayerName(String(message.active_accusation?.accuser_id ?? ""));
+                if (message.case && typeof message.case === "object") {
+                    setCaso(message.case);
                 }
-                if (message.active_interrogation !== undefined) {
-                    setActiveInterrogation(message.active_interrogation ? {
+                if (Array.isArray(message.my_clues) && message.my_clues.length) {
+                    setPistas(message.my_clues);
+                }
+                if (typeof message.you_are_killer === "boolean") {
+                    setIsKiller(message.you_are_killer);
+                }
+                if (message.deadlines && typeof message.deadlines === "object") {
+                    if (message.deadlines.turn_time_remaining != null) {
+                        setTurnTimeRemaining(message.deadlines.turn_time_remaining);
+                    }
+                    if (message.deadlines.game_time_remaining != null) {
+                        setGameTimeRemaining(message.deadlines.game_time_remaining);
+                    }
+                }
+                if (message.active_accusation) {
+                    setActiveAccusation(message.active_accusation);
+                    setAccusedPlayerName(String(message.active_accusation.accused_id ?? ""));
+                    setAccuserPlayerName(String(message.active_accusation.accuser_id ?? ""));
+                } else if (message.active_accusation === null) {
+                    setActiveAccusation(null);
+                    setAccusedPlayerName("");
+                    setAccuserPlayerName("");
+                }
+                if (message.active_interrogation) {
+                    setActiveInterrogation({
                         interrogator: message.active_interrogation.interrogator_id,
                         target: message.active_interrogation.target_id,
                         question: message.active_interrogation.question,
-                    } : null);
+                    });
+                } else if (message.active_interrogation === null) {
+                    setActiveInterrogation(null);
                 }
                 break;
+            }
 
             case "interrogation_started":
                 setGameState("interrogation");

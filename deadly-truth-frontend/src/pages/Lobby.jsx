@@ -125,6 +125,9 @@ export default function Lobby() {
             if (Array.isArray(data.players)) {
               setPlayers(formatLobbyPlayers(data.players));
             }
+            if (data.game_active && data.phase && data.phase !== "lobby") {
+              navigate(`/game/${encodeURIComponent(roomId)}`);
+            }
             break;
 
           case "hello":
