@@ -1,0 +1,95 @@
+{
+  "cenario": "Teatro",
+  "comodos": [
+    {
+      "id": "palco",
+      "nome": "Palco",
+      "pistas": [
+        {
+          "text": "O palco recebeu o contrapeso fora da marca.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "camarim",
+      "nome": "Camarim",
+      "pistas": [
+        {
+          "text": "O camarim principal é o local do corpo.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "fosso",
+      "nome": "Fosso",
+      "pistas": [
+        {
+          "text": "O fosso da orquestra tem uma corda cortada.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "camarote",
+      "nome": "Camarote",
+      "pistas": [
+        {
+          "text": "O camarote real estava vazio na hora da queda.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "bastidores",
+      "nome": "Bastidores",
+      "pistas": [
+        {
+          "text": "Os bastidores guardam o gancho do cenário solto.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    }
+  ]
+}

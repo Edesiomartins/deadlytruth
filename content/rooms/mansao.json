@@ -1,0 +1,95 @@
+{
+  "cenario": "Mansão",
+  "comodos": [
+    {
+      "id": "salao",
+      "nome": "Salão",
+      "pistas": [
+        {
+          "text": "O salão da mansão tem lama no tapete da festa.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "biblioteca",
+      "nome": "Biblioteca",
+      "pistas": [
+        {
+          "text": "A biblioteca é o local do corpo e o castiçal saiu da mesa.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "quarto",
+      "nome": "Quarto",
+      "pistas": [
+        {
+          "text": "O quarto principal teve a janela forçada.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "jardim",
+      "nome": "Jardim",
+      "pistas": [
+        {
+          "text": "O jardim mostra um sapato atolado na terra.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "porao",
+      "nome": "Porão",
+      "pistas": [
+        {
+          "text": "O porão guarda uma caixa de velas pela metade.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    }
+  ]
+}

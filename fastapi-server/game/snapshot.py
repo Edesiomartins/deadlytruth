@@ -110,6 +110,10 @@ def build_snapshot(
     }
     if isinstance(players, list):
         snapshot["players"] = _strip_private(players)
+    from game.investigation import places_for_snapshot
+    places = places_for_snapshot(room)
+    if places:
+        snapshot["comodos"] = places
     return snapshot
 
 

@@ -1,0 +1,95 @@
+{
+  "cenario": "Praia",
+  "comodos": [
+    {
+      "id": "areia",
+      "nome": "Areia",
+      "pistas": [
+        {
+          "text": "A areia molhada apagou metade das pegadas.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "barco",
+      "nome": "Casa de barcos",
+      "pistas": [
+        {
+          "text": "A casa de barcos é o local do corpo e o arpão saiu do gancho.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "farol",
+      "nome": "Farol",
+      "pistas": [
+        {
+          "text": "O farol piscou fora do horário marcado.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "deck",
+      "nome": "Deck",
+      "pistas": [
+        {
+          "text": "O deck tem uma corda cortada no mesmo nó do barco.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "dunas",
+      "nome": "Dunas",
+      "pistas": [
+        {
+          "text": "As dunas escondem um casaco que não é do morto.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    }
+  ]
+}

@@ -108,6 +108,7 @@ from game.legacy_votes import advance_turn_on_disconnect
 from game.loop import game_loop
 from game.messaging import _player_public_name, broadcast, get_player_by_id, normalize_players, resolve_player_id, send_ws_event, to_public_players
 from game.phases import register_vote, start_accusation, start_interrogation_phase, submit_defense, submit_interrogation_result
+from game.investigation import perform_investigation
 from game.private_clues import share_private_clue
 from game.rules import is_player_turn, kill_player
 
@@ -225,6 +226,12 @@ async def client_session_loop(websocket, room_id, room, user_email, user_nicknam
                             "message": result.get("message", "Erro ao executar assassinato")
                         })
                 
+                elif msg_type == "investigar":
+                    place_id = data.get("comodo") or data.get("place_id") or data.get("room")
+                    await perform_investigation(
+                        room_id, room, official_player_id, player_identifier, str(place_id or ""), websocket,
+                    )
+
                 elif msg_type == "compartilhar_pista":
                     clue_text = data.get("text") or data.get("clue")
                     target = data.get("target") or data.get("target_id") or "todos"

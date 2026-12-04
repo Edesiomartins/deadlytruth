@@ -386,6 +386,8 @@ async def game_loop(room_id: str):
     )
     game_start_payload["mode"] = rules["mode"]
     game_start_payload["turn_timeout"] = rules["turn_timeout"]
+    from game.investigation import places_for_snapshot
+    game_start_payload["comodos"] = places_for_snapshot(room)
     
     logger.info(f"📤 Enviando game_start para {len(participantes)} jogadores em {room_id}")
     await broadcast(room_id, game_start_payload)

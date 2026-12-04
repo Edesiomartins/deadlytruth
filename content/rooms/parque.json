@@ -1,0 +1,95 @@
+{
+  "cenario": "Parque",
+  "comodos": [
+    {
+      "id": "estufa",
+      "nome": "Estufa",
+      "pistas": [
+        {
+          "text": "A estufa é o local do corpo e a tesoura ainda está suja.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "lago",
+      "nome": "Lago",
+      "pistas": [
+        {
+          "text": "O lago devolveu um botão do paletó da vítima.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "coreto",
+      "nome": "Coreto",
+      "pistas": [
+        {
+          "text": "O coreto tem um banco arrastado às pressas.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "trilha",
+      "nome": "Trilha",
+      "pistas": [
+        {
+          "text": "A trilha mostra dois pares de sapato, um correndo.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "portao",
+      "nome": "Portão",
+      "pistas": [
+        {
+          "text": "O portão foi trancado por dentro depois do crime.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    }
+  ]
+}

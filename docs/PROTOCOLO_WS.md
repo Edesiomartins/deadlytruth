@@ -85,6 +85,7 @@ Os eventos abaixo foram descontinuados no servidor (`LEGACY_EVENT_TYPES` em `fas
 Os comandos recebidos pelo servidor em `/ws/{room_id}` permanecem compatíveis:
 - `start` (`mode`: `classico` ou `relampago`; `cenario` opcional; `use_ai_case` só tem efeito no clássico)
 - `compartilhar_pista` (`text`, `target`: id do jogador ou `todos`). Só na fase `turn`, no próprio turno, e só com uma pista que já está em `my_clues`. Alvo individual não revela o texto aos demais.
+- `investigar` (`comodo`: id do cômodo). Só na fase `turn`, no próprio turno, estando vivo. Consome o turno. No máximo uma pista nova por cômodo por rodada; a pista volta em `pista_privada`. A lista `comodos` (com `investigated`) vem no `game_start`, no `snapshot` e na mensagem pública que anuncia a busca, sem o texto da pista.
 - `message` / `action`
 - `pass_turn` / `passar_vez`
 - `kill` / `kill_player`

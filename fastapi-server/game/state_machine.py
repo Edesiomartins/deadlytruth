@@ -146,6 +146,25 @@ def reset_room_for_new_match(room: dict[str, Any]) -> None:
             player["is_killer"] = False
 
 
+def can_investigate(room: dict[str, Any] | None, actor_id: str) -> tuple[bool, str]:
+    """Investigar só vale na fase turn, no turno de quem está vivo."""
+    room = room or {}
+    if phase_of(room) != "turn":
+        return False, "Investigar só é possível durante o turno."
+    if str(room.get("current_turn_player_id") or "") != str(actor_id):
+        return False, "Não é o seu turno."
+    actor = next(
+        (
+            player for player in room.get("players") or []
+            if isinstance(player, dict) and str(player.get("id")) == str(actor_id)
+        ),
+        None,
+    )
+    if not actor or actor.get("status") != "alive":
+        return False, "Só quem está vivo investiga."
+    return True, ""
+
+
 def advance_turn(room: dict[str, Any]) -> str:
     """Avança exatamente um jogador vivo. Não percorre a lista duas vezes."""
     players = [player for player in (room.get("players") or []) if isinstance(player, dict)]
