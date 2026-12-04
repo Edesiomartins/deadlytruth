@@ -15,7 +15,7 @@ function GameRoom() {
     const { connected, status, send, subscribe } = useGameSocket();
     
     // ✅ ESTADO DO JOGO
-    const [myPlayerId, setMyPlayerId] = useState(null);  // ID numérico (1, 2, 3)
+    const [myPlayerId, setMyPlayerId] = useState(null);  // player_id oficial (string estável)
     const [myPlayerName, setMyPlayerName] = useState(null);  // Nome do jogador
     const [currentTurnPlayerId, setCurrentTurnPlayerId] = useState(null);
     const [players, setPlayers] = useState([]);
@@ -93,16 +93,9 @@ function GameRoom() {
         switch (message.type) {
             case "hello":
                 console.log("👋 Conectado à sala", message);
-                // ✅ CORREÇÃO: Extrair player_id NUMÉRICO do payload
-                if (message.payload?.player_id) {
-                    // player_id agora é numérico (1, 2, 3, ...)
-                    setMyPlayerId(String(message.payload.player_id));
-                    console.log("✅ Seu ID numérico:", message.payload.player_id);
-                }
-                // Também pode vir diretamente
-                if (message.player_id) {
-                    setMyPlayerId(String(message.player_id));
-                    console.log("✅ Seu ID (direto):", message.player_id);
+                const officialId = message.player_id ?? message.payload?.player_id;
+                if (officialId !== undefined && officialId !== null && officialId !== "") {
+                    setMyPlayerId(String(officialId));
                 }
                 // ✅ Salvar também o nome do jogador
                 if (message.payload?.player_name) {
@@ -119,9 +112,9 @@ function GameRoom() {
                 if (message.case || message.payload?.case) {
                     setCaso(message.case || message.payload.case);
                 }
-                // O current_turn legado é um índice, não um ID de jogador.
-                if (message.current_turn_player_id) {
-                    setCurrentTurnPlayerId(String(message.current_turn_player_id));
+                const helloTurnId = message.current_turn_player_id || message.payload?.current_turn_player_id;
+                if (helloTurnId) {
+                    setCurrentTurnPlayerId(String(helloTurnId));
                 }
                 break;
 
@@ -163,9 +156,15 @@ function GameRoom() {
             
             case "turn_start":
                 console.log("🎯 Novo turno:", message.player_name);
-                setGameState(message.phase || "turn");
-                setActiveAccusation(null);
-                setVotingActive(false);
+                {
+                const nextPhase = message.phase || "turn";
+                const subphase = nextPhase === "defense" || nextPhase === "voting" || nextPhase === "interrogation";
+                setGameState(nextPhase);
+                if (!subphase) {
+                    setActiveAccusation(null);
+                    setVotingActive(false);
+                }
+                }
                 
                 // ✅ CRÍTICO: Usar player_id, não turnoAtual
                 const newTurnoId = String(message.player_id || message.turnoAtual || message.player_identifier || "");
@@ -305,6 +304,9 @@ function GameRoom() {
                 break;
             
             case "time_update":
+                if (message.phase === "defense" || message.phase === "voting" || message.phase === "interrogation") {
+                    setGameState(message.phase);
+                }
                 if (message.turn_time_remaining !== undefined) {
                     setTurnTimeRemaining(message.turn_time_remaining);
                 }
@@ -316,30 +318,70 @@ function GameRoom() {
                 }
                 break;
 
-            case "snapshot":
-                setGameState(message.phase || "turn");
-                setVotingActive(message.phase === "voting");
-                if (message.current_turn_player_id !== undefined) {
-                    setCurrentTurnPlayerId(String(message.current_turn_player_id ?? ""));
+            case "snapshot": {
+                // Campo ausente não apaga o que a tela já mostrou (lista, caso, pistas).
+                if (message.phase) {
+                    setGameState(message.phase);
+                }
+                if (message.phase === "voting") {
+                    setVotingActive(true);
+                } else if (message.phase === "defense" || message.phase === "turn" || message.phase === "ended") {
+                    setVotingActive(message.phase === "voting");
+                }
+                if (message.current_turn_player_id !== undefined && message.current_turn_player_id !== null && message.current_turn_player_id !== "") {
+                    const turnId = String(message.current_turn_player_id);
+                    setCurrentTurnPlayerId(turnId);
+                    if (Array.isArray(message.players)) {
+                        const current = normalizePlayers(message.players).find((player) => player.id === turnId);
+                        if (current?.name) setCurrentPlayerName(current.name);
+                    }
                 }
                 if (Array.isArray(message.players)) {
                     setPlayers(normalizePlayers(message.players));
                 }
-                if (message.active_accusation !== undefined) {
-                    setActiveAccusation(message.active_accusation);
-                    setAccusedPlayerName(String(message.active_accusation?.accused_id ?? ""));
-                    setAccuserPlayerName(String(message.active_accusation?.accuser_id ?? ""));
+                if (message.case && typeof message.case === "object") {
+                    setCaso(message.case);
                 }
-                if (message.active_interrogation !== undefined) {
-                    setActiveInterrogation(message.active_interrogation ? {
+                if (Array.isArray(message.my_clues) && message.my_clues.length) {
+                    setPistas(message.my_clues);
+                }
+                if (typeof message.you_are_killer === "boolean") {
+                    setIsKiller(message.you_are_killer);
+                }
+                if (message.deadlines && typeof message.deadlines === "object") {
+                    if (message.deadlines.turn_time_remaining != null) {
+                        setTurnTimeRemaining(message.deadlines.turn_time_remaining);
+                    }
+                    if (message.deadlines.game_time_remaining != null) {
+                        setGameTimeRemaining(message.deadlines.game_time_remaining);
+                    }
+                }
+                if (message.active_accusation) {
+                    setActiveAccusation(message.active_accusation);
+                    setAccusedPlayerName(String(message.active_accusation.accused_id ?? ""));
+                    setAccuserPlayerName(String(message.active_accusation.accuser_id ?? ""));
+                } else if (message.active_accusation === null) {
+                    setActiveAccusation(null);
+                    setAccusedPlayerName("");
+                    setAccuserPlayerName("");
+                }
+                if (message.active_interrogation) {
+                    setActiveInterrogation({
                         interrogator: message.active_interrogation.interrogator_id,
                         target: message.active_interrogation.target_id,
                         question: message.active_interrogation.question,
-                    } : null);
+                    });
+                } else if (message.active_interrogation === null) {
+                    setActiveInterrogation(null);
                 }
                 break;
+            }
 
             case "interrogation_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("interrogation");
                 setActiveInterrogation({
                     interrogator: message.interrogator_id,
@@ -375,6 +417,10 @@ function GameRoom() {
                 break;
 
             case "accusation_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("defense");
                 setVotingActive(false);
                 setHasVoted(false);
@@ -389,6 +435,10 @@ function GameRoom() {
                 break;
 
             case "voting_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("voting");
                 setVotingActive(true);
                 setHasVoted(false);
