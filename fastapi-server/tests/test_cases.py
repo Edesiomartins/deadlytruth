@@ -9,6 +9,7 @@ from game.cases import (
     list_prepared_cases,
     mode_rules,
     opening_case_json,
+    public_case_text,
     select_prepared_case,
     should_use_ai_case,
     to_public_case,
@@ -49,6 +50,17 @@ def test_public_case_hides_the_narrative_culprit_and_private_clues():
     assert "culpado_id" not in public
     assert "pistas_iniciais" not in public
     assert all("segredo" not in profile for profile in public["jogadores"])
+
+
+def test_public_case_text_does_not_carry_private_clues_into_shared_lines():
+    case = select_prepared_case("Praia", "Iniciante", 4)
+    text = public_case_text(case)
+    shared = "\n".join(line for line in text.splitlines() if "pista" in line.lower())
+
+    assert case["pistas_iniciais"][0] not in text
+    assert case["jogadores"][0]["segredo"] not in text
+    assert "culpado_id" not in text
+    assert case["pistas_iniciais"][0] not in shared
 
 
 def test_relampago_lasts_twelve_minutes_and_classic_keeps_the_old_ceiling():

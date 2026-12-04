@@ -170,6 +170,9 @@ function GameRoom() {
                     setActiveAccusation(null);
                     setVotingActive(false);
                 }
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
+                }
                 }
                 
                 // ✅ CRÍTICO: Usar player_id, não turnoAtual

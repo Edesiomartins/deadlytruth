@@ -101,6 +101,8 @@ def test_a_finished_room_can_start_again_from_lobby():
         "round_number": 3,
         "turn_consumed": True,
         "active_accusation": {"accused_id": "2"},
+        "investigated_rooms": {"1": ["biblioteca"]},
+        "private_clues": {"1": ["pista antiga"]},
         "players": [
             {"id": "1", "status": "dead", "is_killer": True},
             {"id": "2", "status": "alive", "is_killer": False},
@@ -115,6 +117,8 @@ def test_a_finished_room_can_start_again_from_lobby():
     assert room["kills_this_round"] == 0
     assert room["round_number"] == 0
     assert room["active_accusation"] is None
+    assert room["investigated_rooms"] == {}
+    assert room["private_clues"] == {}
     assert room["players"][0]["status"] == "alive"
     assert room["players"][0]["is_killer"] is False
     assert transition(room, "intro")[0] is True

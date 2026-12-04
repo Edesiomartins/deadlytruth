@@ -50,6 +50,11 @@ def should_use_ai_case(room: dict[str, Any] | None) -> bool:
     return bool(room.get("use_ai_case"))
 
 
+def public_case_text(case: dict[str, Any] | None) -> str:
+    """Texto do caso já sem culpado narrativo, segredos e pistas iniciais."""
+    return json.dumps(to_public_case(case), ensure_ascii=False, indent=2)
+
+
 def to_public_case(case: dict[str, Any] | None) -> dict[str, Any]:
     """Tira do caso público o culpado narrativo, segredos e pistas iniciais."""
     if not isinstance(case, dict):

@@ -2,7 +2,7 @@
 
 import pytest
 
-from game.investigation import apply_investigation, draw_clue, load_scenario, room_seed
+from game.investigation import apply_investigation, draw_clue, load_scenario, places_for_snapshot, room_seed
 from game.state_machine import can_investigate
 
 
@@ -48,6 +48,21 @@ def test_second_visit_in_the_same_round_gives_no_new_clue():
     assert second["clue"] is None
     assert second["repeated"] is True
     assert room["private_clues"]["1"] == [first["clue"]]
+
+
+def test_new_round_clears_room_availability():
+    room = {
+        "cenario": "Mansão",
+        "round_number": 1,
+        "investigated_rooms": {"1": ["biblioteca", "salao", "quarto", "jardim", "porao"]},
+    }
+    marked = places_for_snapshot(room)
+    assert all(place["investigated"] for place in marked)
+
+    room["round_number"] = 2
+    fresh = places_for_snapshot(room)
+    assert fresh
+    assert all(place["investigated"] is False for place in fresh)
 
 
 def test_investigation_requires_turn_phase_and_a_living_actor():

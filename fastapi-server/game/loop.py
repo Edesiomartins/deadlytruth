@@ -9,7 +9,7 @@ import time
 from bot_memory import add_clue_to_bot, init_bot_memory, select_bot_kill_target
 from game.ai_text import BOT_PERSONALITIES, get_active_ai_provider, is_openrouter_configured
 from game.bots import process_bot_turn
-from game.cases import mode_rules, opening_case_json, should_use_ai_case, to_public_case
+from game.cases import mode_rules, opening_case_json, public_case_text, should_use_ai_case, to_public_case
 from game.messaging import broadcast, get_alive_players, normalize_players, send_private_to_player, set_phase
 from game.parsing import CaseData, extract_json_from_string
 from game.payloads import build_turn_start_payload
@@ -215,11 +215,12 @@ async def game_loop(room_id: str):
     logger.info(f"✅ Caso parseado e validado para sala {room_id} (tipo: {type(case_data)}, case_id: {case_data.get('case_id', 'N/A')})")
     
     # Salva o resumo do caso no game_state (alinhado com a dinâmica: todos são suspeitos, um é assassino)
-    case_summary_text = json.dumps(case_data) if isinstance(case_data, dict) else str(case_data)
+    case_summary_text = public_case_text(case_data) if isinstance(case_data, dict) else str(case_data)
     set_case_summary(room_id, case_summary_text)
-    
-    # Extrai pistas básicas do texto do caso (linhas que contêm "pista:")
-    case_text = json.dumps(case_data) if isinstance(case_data, dict) else str(case_data)
+
+    # Só o caso público entra na lista compartilhada. O JSON completo contém
+    # pistas_iniciais, segredos e culpado_id.
+    case_text = public_case_text(case_data) if isinstance(case_data, dict) else str(case_data)
     for line in case_text.splitlines():
         if "pista:" in line.lower() or "pista" in line.lower():
             pista_extraida = line.strip()
@@ -443,7 +444,8 @@ async def game_loop(room_id: str):
             continue
             
         # Nova rodada também quando o índice 0 está morto e a fila volta antes dele.
-        if opens_new_round(last_played_index, idx):
+        round_started = opens_new_round(last_played_index, idx)
+        if round_started:
             next_round = int(room.get("round_number") or 0) + 1
             max_rounds = room.get("max_rounds")
             if max_rounds and next_round > int(max_rounds):
@@ -494,6 +496,9 @@ async def game_loop(room_id: str):
             is_bot=is_bot,
             is_killer=is_killer,
         )
+        if round_started:
+            from game.investigation import places_for_snapshot
+            turn_payload["comodos"] = places_for_snapshot(room)
         
         logger.info(f"📤 Enviando turn_start: turnoAtual={turn_payload['turnoAtual']}, player={player_name}")
         logger.info(f"[TURN] room={room_id} player_id={player_identifier} name={player_name}")

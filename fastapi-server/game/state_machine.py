@@ -140,6 +140,9 @@ def reset_room_for_new_match(room: dict[str, Any]) -> None:
     room["votes"] = {}
     room["kills_this_round"] = 0
     room["round_number"] = 0
+    room["investigated_rooms"] = {}
+    room["private_clues"] = {}
+    room["clue_log"] = []
     for player in room.get("players") or []:
         if isinstance(player, dict):
             player["status"] = "alive"
