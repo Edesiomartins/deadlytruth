@@ -33,6 +33,7 @@ Este arquivo define as regras obrigatórias para qualquer agente ou colaborador 
   - Os testes do backend devem rodar a partir de `fastapi-server/` com `python -m pytest -q`, concluindo em menos de 60 segundos.
   - `fastapi-server/tests/conftest.py` deve bloquear a leitura do `.env` real, configurar `SECRET_KEY` de teste e `DATABASE_URL=sqlite:///:memory:` e fornecer provedor de IA falso (mock/monkeypatch) para `call_openrouter` e geração de casos.
 - Antes de encerrar qualquer tarefa, execute a suíte de testes relevante e reporte: branch atual, commits locais, arquivos criados/alterados, comandos executados com saída, status dos critérios de aceite e próximos passos/riscos.
+- O workflow `.github/workflows/ci.yml` roda `pytest` (Python 3.12), `npm run lint` e `npm run build` (Node 20) em pull requests e pushes de branch. Ele não faz deploy e não usa secrets de produção.
 
 ## 6. Ambiente de Desenvolvimento e Ponto de Restauração
 - **Versão do Python**: o ambiente local observado em 02/12/2026 utiliza Python `3.14.4`, enquanto o alvo de produção no Railway (`fastapi-server/runtime.txt`) é **Python `3.12`**. Sempre que possível, execute testes em um `venv` com Python `3.12` (ver instruções detalhadas em `docs/AMBIENTE.md`), sem alterar a instalação global do Python no sistema.
