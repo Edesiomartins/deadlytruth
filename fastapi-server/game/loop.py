@@ -1,114 +1,34 @@
-"""Trecho movido de main.py na F0.8. A regra do jogo não muda aqui."""
+"""Loop da partida. A regra não muda em relação ao trecho que saiu de main.py."""
 import asyncio
 import json
 import logging
-import os
 import random
 import re
 import time
-from datetime import datetime
-from pathlib import Path
 
-import httpx  # pyright: ignore[reportMissingImports]
-from dotenv import load_dotenv  # pyright: ignore[reportMissingImports]
-from fastapi import FastAPI, HTTPException as FastAPIHTTPException, Request, Response, WebSocket, WebSocketDisconnect, status  # pyright: ignore[reportMissingImports]
-from fastapi.exceptions import RequestValidationError  # pyright: ignore[reportMissingImports]
-from fastapi.middleware.cors import CORSMiddleware  # pyright: ignore[reportMissingImports]
-from fastapi.responses import JSONResponse  # pyright: ignore[reportMissingImports]
-from openai import OpenAI  # pyright: ignore[reportMissingImports]
-from pydantic import BaseModel  # pyright: ignore[reportMissingImports]
-from starlette.exceptions import HTTPException as StarletteHTTPException  # pyright: ignore[reportMissingImports]
-
-from auth_routes import router as auth_router
-from auth_utils import decode_access_token
-from bot_memory import (
-    add_clue_to_bot,
-    clear_room_memories,
-    init_bot_memory,
-    record_bot_statement,
-    select_bot_kill_target,
-    select_bot_vote,
-    should_bot_respond,
-    update_suspicion_score,
-)
-from database import SessionLocal, init_db
-from game.payloads import build_game_end_payload, build_turn_start_payload
-from game.player_ids import (
-    allocate_player_id,
-    build_hello_payload,
-    find_player_for_session,
-    preserve_session_fields,
-)
-from game.protocol import build_game_start_payload, reset_seq, wrap_event
-from game.runtime import CONNECTION_PLAYERS, CONNECTIONS, GAME_TASKS, ROOMS, VALID_PHASES
-from game.snapshot import build_join_sequence, build_snapshot, strip_private_fields
-from game.state_machine import (
-    PAUSING_PHASES,
-    advance_turn,
-    clear_turn_gate,
-    complete_consumed_turn,
-    forget_turn_gate,
-    get_turn_gate,
-    pause_turn_timer,
-    signal_turn,
-    transition,
-    turn_wait,
-    validate_player_count,
-)
-from game.voting_rules import fill_missing_votes
-from game_state import (
-    add_chat_message,
-    add_clue,
-    all_votes_in,
-    clear_interrogation,
-    clear_room_state,
-    clear_vote,
-    get_accused_player,
-    get_all_clues_list,
-    get_case_summary,
-    get_chat_history,
-    get_clues,
-    get_current_turn,
-    get_killer_id,
-    get_player_status,
-    get_vote_result,
-    is_alive,
-    kill_player_state,
-    register_player,
-    set_case_summary,
-    set_current_turn,
-    set_killer_id,
-    start_interrogation,
-    start_vote,
-    submit_vote,
-)
-from models import User
-from openrouter_client import (
-    OPENROUTER_DEFAULT_FALLBACK_MODEL,
-    OPENROUTER_DEFAULT_PRIMARY_MODEL,
-    call_openrouter,
-)
-from persistence_layer import (
-    flush_chat_to_db,
-    flush_clue_to_db,
-    flush_game_end_to_db,
-    flush_killer_to_db,
-    flush_room_to_db,
-    flush_turn_to_db,
-    get_room_state_snapshot,
-    load_active_rooms,
-)
-from prompts import CREATE_CASE_TEMPLATE, INTERROGATION_TEMPLATE, SYSTEM_GAME_MASTER
-from rate_limiter import check_rate_limit, clear_room_limits
-
-logger = logging.getLogger(__name__)
-
+from bot_memory import add_clue_to_bot, init_bot_memory, select_bot_kill_target
 from game.ai_text import BOT_PERSONALITIES, generate_case, get_active_ai_provider, is_openrouter_configured
 from game.bots import process_bot_turn
 from game.messaging import broadcast, get_alive_players, normalize_players, send_private_to_player, set_phase
 from game.parsing import CaseData, extract_json_from_string
+from game.payloads import build_turn_start_payload
 from game.phases import finish_game, wait_human_turn
+from game.protocol import build_game_start_payload
 from game.rules import check_win_conditions, kill_player
+from game.runtime import ROOMS
+from game.state_machine import (
+    advance_turn,
+    complete_consumed_turn,
+    opens_new_round,
+    reset_room_for_new_match,
+    validate_player_count,
+)
+from game_state import add_clue, get_current_turn, register_player, set_case_summary, set_current_turn, set_killer_id
+from persistence_layer import flush_killer_to_db, flush_turn_to_db
+from prompts import CREATE_CASE_TEMPLATE
+
+logger = logging.getLogger(__name__)
+
 
 async def game_loop(room_id: str):
     """Loop principal do jogo - gera o caso pelo provedor de IA ativo e gerencia os turnos."""
@@ -136,6 +56,7 @@ async def game_loop(room_id: str):
         })
         return
     
+    reset_room_for_new_match(room)
     room["game_active"] = True
     room["active_accusation"] = None
     room["active_interrogation"] = None
@@ -469,6 +390,7 @@ async def game_loop(room_id: str):
     room["game_max_duration"] = game_max_duration
     room["current_turn"] = 0
     room["round_number"] = 0
+    last_played_index = None
     
     while room.get("game_active", False):
         # Verifica tempo total do jogo
@@ -496,12 +418,6 @@ async def game_loop(room_id: str):
             idx = 0
             room["current_turn"] = 0
             
-        # Controla o número de rodadas e reseta mortes no início de cada rodada
-        if idx == 0:
-            round_number = room.get("round_number", 0) + 1
-            room["round_number"] = round_number
-            room["kills_this_round"] = 0  # Reset contador de mortes por rodada
-            
         player_data = participantes[idx]
         
         # Pula mortos com um único avanço, até o próximo vivo.
@@ -510,6 +426,12 @@ async def game_loop(room_id: str):
             set_current_turn(room_id, str(room.get("current_turn_player_id") or ""))
             continue
             
+        # Nova rodada também quando o índice 0 está morto e a fila volta antes dele.
+        if opens_new_round(last_played_index, idx):
+            room["round_number"] = int(room.get("round_number") or 0) + 1
+            room["kills_this_round"] = 0
+        last_played_index = idx
+
         # Verifica se é um bot
         is_bot = player_data.get("isBot", False) if isinstance(player_data, dict) else False
         player_name = player_data.get("name", f"Jogador {idx+1}") if isinstance(player_data, dict) else str(player_data)

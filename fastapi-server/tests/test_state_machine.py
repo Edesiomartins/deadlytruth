@@ -3,7 +3,9 @@
 from game.state_machine import (
     advance_turn,
     complete_consumed_turn,
+    opens_new_round,
     pause_turn_timer,
+    reset_room_for_new_match,
     should_auto_start,
     transition,
     turn_wait,
@@ -63,6 +65,59 @@ def test_accusation_is_not_cut_by_the_turn_timeout():
     assert complete_consumed_turn(room) == "2"
     assert room["phase"] == "turn"
     assert room["current_turn"] == 1
+
+
+def test_kill_budget_resets_when_the_next_seat_skips_index_zero():
+    assert opens_new_round(None, 0) is True
+    assert opens_new_round(0, 1) is False
+    assert opens_new_round(1, 2) is False
+    assert opens_new_round(2, 0) is True
+    assert opens_new_round(2, 1) is True
+
+
+def test_round_budget_returns_after_a_pass_that_skips_a_dead_first_player():
+    room = {
+        "phase": "turn",
+        "current_turn": 2,
+        "current_turn_player_id": "3",
+        "kills_this_round": 1,
+        "round_number": 1,
+        "players": [
+            {"id": "1", "status": "dead"},
+            {"id": "2", "status": "alive"},
+            {"id": "3", "status": "alive"},
+        ],
+    }
+    previous = room["current_turn"]
+    advance_turn(room)
+    assert room["current_turn"] == 1
+    assert opens_new_round(previous, room["current_turn"]) is True
+
+
+def test_a_finished_room_can_start_again_from_lobby():
+    room = {
+        "phase": "ended",
+        "kills_this_round": 1,
+        "round_number": 3,
+        "turn_consumed": True,
+        "active_accusation": {"accused_id": "2"},
+        "players": [
+            {"id": "1", "status": "dead", "is_killer": True},
+            {"id": "2", "status": "alive", "is_killer": False},
+        ],
+    }
+    assert transition(room, "intro")[0] is False
+    assert room["phase"] == "ended"
+
+    reset_room_for_new_match(room)
+
+    assert room["phase"] == "lobby"
+    assert room["kills_this_round"] == 0
+    assert room["round_number"] == 0
+    assert room["active_accusation"] is None
+    assert room["players"][0]["status"] == "alive"
+    assert room["players"][0]["is_killer"] is False
+    assert transition(room, "intro")[0] is True
 
 
 def test_auto_start_is_disabled_and_player_band_is_three_to_ten():

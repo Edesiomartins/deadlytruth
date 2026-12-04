@@ -115,6 +115,37 @@ def turn_wait(room: dict[str, Any], now: float) -> dict[str, Any]:
     return {"mode": "turn", "timeout": float(room.get("turn_timeout") or 60)}
 
 
+def opens_new_round(previous_index: int | None, seat_index: int) -> bool:
+    """Uma rodada nova começa no primeiro assento e sempre que a fila volta.
+
+    O retorno não exige que o índice 0 esteja vivo: se esse jogador morreu,
+    o próximo vivo tem índice menor que o assento anterior e a rodada fecha
+    do mesmo jeito.
+    """
+    if previous_index is None:
+        return True
+    return int(seat_index) <= int(previous_index)
+
+
+def reset_room_for_new_match(room: dict[str, Any]) -> None:
+    """Uma partida encerrada não tem transição para fora de `ended`.
+
+    A partida seguinte começa de um lobby limpo, com todo mundo vivo de novo.
+    """
+    room["phase"] = "lobby"
+    room["turn_consumed"] = False
+    room["turn_timer_paused"] = False
+    room["active_accusation"] = None
+    room["active_interrogation"] = None
+    room["votes"] = {}
+    room["kills_this_round"] = 0
+    room["round_number"] = 0
+    for player in room.get("players") or []:
+        if isinstance(player, dict):
+            player["status"] = "alive"
+            player["is_killer"] = False
+
+
 def advance_turn(room: dict[str, Any]) -> str:
     """Avança exatamente um jogador vivo. Não percorre a lista duas vezes."""
     players = [player for player in (room.get("players") or []) if isinstance(player, dict)]
