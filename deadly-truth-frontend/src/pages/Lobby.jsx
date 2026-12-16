@@ -1,33 +1,28 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { useGameSocket } from "../context/GameSocketContext";
 
 export default function Lobby() {
   const { logout, user, updateNickname } = useAuth();
   const navigate = useNavigate();
-  const [showNicknameModal, setShowNicknameModal] = useState(false);
+  const [showNicknameModal, setShowNicknameModal] = useState(() => Boolean(user && !user.nickname));
   const [nicknameInput, setNicknameInput] = useState("");
   
   const [players, setPlayers] = useState([
     { id: "1", name: user?.nickname || user?.email?.split('@')[0] || "Você", numeric_id: 1, status: "alive", role: "Detective", isBot: false, is_bot: false },
   ]);
   
-  const [ws, setWs] = useState(null);
-  const [connected, setConnected] = useState(false);
-  const [roomId] = useState("sala-geral"); // ID da sala
+  const { roomId, connected, status, send, subscribe } = useGameSocket();
   
   const [messages, setMessages] = useState([
     { id: 1, user: "Sistema", text: "Bem-vindo ao lobby! Aguardando jogadores...", time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), system: true }
   ]);
   
   const [newMessage, setNewMessage] = useState("");
-
-  // Verifica se o usuário tem nickname ao entrar no lobby
-  useEffect(() => {
-    if (user && !user.nickname) {
-      setShowNicknameModal(true);
-    }
-  }, [user]);
+  const [gameMode, setGameMode] = useState("classico");
+  const [cenario, setCenario] = useState("Hotel-Cassino");
+  const cenarios = ["Hotel-Cassino", "Mansão", "Praia", "Parque", "Teatro"];
 
   // Função para salvar nickname
   const handleSaveNickname = async () => {
@@ -49,142 +44,111 @@ export default function Lobby() {
     }
   };
 
-  // Conecta ao WebSocket ao entrar no lobby
   useEffect(() => {
-    const apiUrl = import.meta.env.VITE_API_URL || "https://deadlytruth-backend-production.up.railway.app";
-    // Converte HTTP(S) para WS(S) corretamente
-    let wsUrl = apiUrl.replace(/^https/, 'wss').replace(/^http/, 'ws');
-    const token = localStorage.getItem('jwt_token');
-    
-    const wsEndpoint = `${wsUrl}/ws/${roomId}?token=${token}`;
-    console.log("🔌 Conectando ao WebSocket:", wsEndpoint);
-    
-    const websocket = new WebSocket(wsEndpoint);
-    
-    websocket.onopen = () => {
-      console.log("✅ Conectado ao WebSocket com sucesso!");
-      setConnected(true);
-    };
-    
-    websocket.onmessage = (event) => {
+    return subscribe("lobby", (data) => {
       try {
-        const data = JSON.parse(event.data);
-        console.log("📨 Mensagem recebida:", data);
-        
-        if (data.type === "game_start") {
-          // Jogo começou! Navega para a tela do jogo
-          console.log("🎮 Jogo iniciado! Navegando para /game/", roomId);
-          navigate(`/game/${roomId}`);
-        }
-        
-        if (data.type === "error") {
-          console.error("❌ Erro do servidor:", data.msg);
-          alert(`Erro: ${data.msg || "Erro desconhecido"}`);
-        }
-        
-        if (data.type === "status") {
-          console.log("📊 Status:", data.msg);
-        }
-        
-        if (data.type === "jogadores") {
-          // Recebe lista atualizada de jogadores do servidor
-          if (data.players && Array.isArray(data.players)) {
-            const updatedPlayers = data.players.map((p, idx) => ({
-              id: String(p.id ?? idx + 1),
-              name: p.name || p.id || `Jogador ${idx + 1}`,
-              numeric_id: p.numeric_id ?? idx + 1,
-              status: p.status === "dead" ? "dead" : "alive",
-              role: p.role || "Suspeito",
-              isBot: p.isBot || p.is_bot || false,
-              is_bot: p.isBot || p.is_bot || false
-            }));
-            setPlayers(updatedPlayers);
-          }
-        }
-        
-        if (data.type === "players_update") {
-          // Atualiza a lista de jogadores com a lista do servidor
-          if (data.players && Array.isArray(data.players)) {
-            const updatedPlayers = data.players.map((p, idx) => ({
-              id: String(p.id ?? idx + 1),
-              name: p.name || p.id || `Jogador ${idx + 1}`,
-              numeric_id: p.numeric_id ?? idx + 1,
-              status: p.status === "dead" ? "dead" : "alive",
-              role: p.role || "Suspeito",
-              isBot: p.isBot || p.is_bot || false,
-              is_bot: p.isBot || p.is_bot || false
-            }));
-            setPlayers(updatedPlayers);
-            
-            // Adiciona mensagem quando um novo jogador entra
-            if (data.new_player) {
-              const newPlayerName = data.new_player;
-              setMessages(prev => [...prev, {
-                id: prev.length + 1,
-                user: "Sistema",
-                text: `👤 ${newPlayerName} entrou no lobby`,
-                time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                system: true
-              }]);
+        const formatLobbyPlayers = (list) =>
+          list.map((p, idx) => ({
+            id: String(p.id ?? idx + 1),
+            name: p.name || p.id || `Jogador ${idx + 1}`,
+            numeric_id: p.numeric_id ?? idx + 1,
+            status: p.status === "dead" ? "dead" : "alive",
+            role: p.role || "Suspeito",
+            isBot: Boolean(p.isBot || p.is_bot),
+            is_bot: Boolean(p.isBot || p.is_bot),
+          }));
+
+        switch (data.type) {
+          case "game_start":
+            // Jogo começou! Navega para a tela do jogo
+            console.log("🎮 Jogo iniciado! Navegando para /game/", roomId);
+            navigate(`/game/${encodeURIComponent(roomId)}`);
+            break;
+
+          case "game_starting":
+            if (data.message) {
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: prev.length + 1,
+                  user: "Sistema",
+                  text: data.message,
+                  time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+                  system: true,
+                },
+              ]);
             }
-            
-            // Adiciona mensagem quando um jogador sai
-            if (data.removed_player) {
-              const removedPlayerName = data.removed_player;
-              setMessages(prev => [...prev, {
-                id: prev.length + 1,
-                user: "Sistema",
-                text: `👋 ${removedPlayerName} saiu do lobby`,
-                time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                system: true
-              }]);
+            break;
+
+          case "error": {
+            const errMsg = data.message || data.msg || "Erro desconhecido";
+            console.error("❌ Erro do servidor:", errMsg);
+            alert(`Erro: ${errMsg}`);
+            break;
+          }
+
+          case "players_update":
+            // Atualiza a lista de jogadores com a lista do servidor
+            if (Array.isArray(data.players)) {
+              setPlayers(formatLobbyPlayers(data.players));
+
+              // Adiciona mensagem quando um novo jogador entra
+              if (data.new_player) {
+                const newPlayerName = data.new_player;
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: prev.length + 1,
+                    user: "Sistema",
+                    text: `👤 ${newPlayerName} entrou no lobby`,
+                    time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+                    system: true,
+                  },
+                ]);
+              }
+
+              // Adiciona mensagem quando um jogador sai
+              if (data.removed_player) {
+                const removedPlayerName = data.removed_player;
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: prev.length + 1,
+                    user: "Sistema",
+                    text: `👋 ${removedPlayerName} saiu do lobby`,
+                    time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+                    system: true,
+                  },
+                ]);
+              }
             }
-          }
-        }
-        
-        if (data.type === "hello" && data.players_list) {
-          // Sincroniza lista de jogadores ao conectar
-          if (data.players_list && Array.isArray(data.players_list)) {
-            const syncedPlayers = data.players_list.map((p, idx) => ({
-              id: String(p.id ?? idx + 1),
-              name: p.name || p.id || `Jogador ${idx + 1}`,
-              numeric_id: p.numeric_id ?? idx + 1,
-              status: p.status === "dead" ? "dead" : "alive",
-              role: p.role || "Suspeito",
-              isBot: p.isBot || p.is_bot || false,
-              is_bot: p.isBot || p.is_bot || false
-            }));
-            setPlayers(syncedPlayers);
-          }
+            break;
+
+          case "snapshot":
+            if (Array.isArray(data.players)) {
+              setPlayers(formatLobbyPlayers(data.players));
+            }
+            if (data.game_active && data.phase && data.phase !== "lobby") {
+              navigate(`/game/${encodeURIComponent(roomId)}`);
+            }
+            break;
+
+          case "hello":
+            // Sincroniza lista de jogadores ao conectar
+            if (Array.isArray(data.players_list)) {
+              setPlayers(formatLobbyPlayers(data.players_list));
+            }
+            break;
+
+          default:
+            // Ignora eventos não utilizados no lobby ou campos desconhecidos
+            break;
         }
       } catch (e) {
-        console.error("❌ Erro ao processar mensagem:", e, event.data);
+        console.error("❌ Erro ao processar mensagem:", e);
       }
-    };
-    
-    websocket.onerror = (error) => {
-      console.error("❌ Erro no WebSocket:", error);
-      console.error("🔍 URL tentada:", wsEndpoint);
-      setConnected(false);
-    };
-    
-    websocket.onclose = (event) => {
-      console.log("🔌 Desconectado do WebSocket", {
-        code: event.code,
-        reason: event.reason,
-        wasClean: event.wasClean
-      });
-      setConnected(false);
-    };
-    
-    setWs(websocket);
-    
-    return () => {
-      if (websocket.readyState === WebSocket.OPEN) {
-        websocket.close();
-      }
-    };
-  }, [roomId, navigate]);
+    });
+  }, [roomId, navigate, subscribe]);
 
   const sendMessage = () => {
     if (newMessage.trim()) {
@@ -199,20 +163,8 @@ export default function Lobby() {
   };
 
   const handleStartGame = () => {
-    console.log("🎮 handleStartGame chamado", {
-      ws: !!ws,
-      connected,
-      playersCount: players.length,
-      wsReadyState: ws?.readyState
-    });
-    
-    if (!ws) {
-      alert("❌ WebSocket não inicializado. Recarregue a página.");
-      return;
-    }
-    
-    if (ws.readyState !== WebSocket.OPEN) {
-      alert(`❌ WebSocket não conectado (estado: ${ws.readyState}). Aguarde a conexão ou recarregue a página.`);
+    if (!connected) {
+      alert("❌ WebSocket não conectado. Aguarde a conexão ou recarregue a página.");
       return;
     }
     
@@ -223,6 +175,8 @@ export default function Lobby() {
     
     const startMessage = {
       type: "start",
+      mode: gameMode,
+      cenario,
       players: players.map((player, idx) => ({
         ...player,
         id: String(player.id ?? idx + 1),
@@ -233,14 +187,8 @@ export default function Lobby() {
       }))
     };
     
-    console.log("🎮 Enviando comando para iniciar jogo:", startMessage);
-    
-    try {
-      ws.send(JSON.stringify(startMessage));
-      console.log("✅ Mensagem 'start' enviada com sucesso!");
-    } catch (error) {
-      console.error("❌ Erro ao enviar mensagem:", error);
-      alert(`Erro ao iniciar partida: ${error.message}`);
+    if (!send(startMessage)) {
+      alert("❌ Não foi possível enviar o comando para iniciar a partida.");
     }
   };
 
@@ -448,6 +396,41 @@ export default function Lobby() {
                   </div>
                 </div>
 
+                <div className="mb-6 text-left">
+                  <p className="text-xs uppercase tracking-wider text-accentRed/70 mb-2 font-roboto">Modo</p>
+                  <div className="grid grid-cols-2 gap-3 mb-3">
+                    <button
+                      type="button"
+                      onClick={() => setGameMode("classico")}
+                      className={`px-3 py-2 rounded-lg border text-sm font-roboto ${gameMode === "classico" ? "bg-primaryRed/40 border-accentRed text-white" : "bg-darkGray/60 border-accentRed/30 text-accentRed"}`}
+                    >
+                      Clássico
+                      <span className="block text-[10px] opacity-70">60 s · 120 min</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGameMode("relampago")}
+                      className={`px-3 py-2 rounded-lg border text-sm font-roboto ${gameMode === "relampago" ? "bg-primaryRed/40 border-accentRed text-white" : "bg-darkGray/60 border-accentRed/30 text-accentRed"}`}
+                    >
+                      Relâmpago
+                      <span className="block text-[10px] opacity-70">30 s · 12 min</span>
+                    </button>
+                  </div>
+                  <label className="text-xs uppercase tracking-wider text-accentRed/70 font-roboto" htmlFor="cenario">
+                    Cenário
+                  </label>
+                  <select
+                    id="cenario"
+                    value={cenario}
+                    onChange={(event) => setCenario(event.target.value)}
+                    className="mt-2 w-full bg-darkGray/80 border border-accentRed/30 rounded-lg px-3 py-2 text-sm text-white font-roboto"
+                  >
+                    {cenarios.map((item) => (
+                      <option key={item} value={item}>{item}</option>
+                    ))}
+                  </select>
+                </div>
+
                 {/* Botões de Bots */}
                 <div className="flex gap-3 mb-6">
                   <button 
@@ -471,7 +454,7 @@ export default function Lobby() {
                   className="w-full px-8 py-3 bg-gradient-to-r from-primaryRed to-lightRed hover:from-accentRed hover:to-lightRed text-white font-medium tracking-wider uppercase text-sm rounded-lg transition-all duration-300 shadow-lg shadow-primaryRed/50 hover:shadow-accentRed/70 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed font-roboto" 
                   disabled={players.length < 3 || !connected}
                 >
-                  {connected ? "Iniciar Partida" : "Conectando..."}
+                  {connected ? "Iniciar Partida" : status === "offline" ? "Desconectado" : "Conectando..."}
                 </button>
               </div>
             </div>
