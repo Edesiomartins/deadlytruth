@@ -267,12 +267,12 @@ async def broadcast_game_state(room_id):
     room = ROOMS.get(room_id)
     if not room:
         return
-    clues = get_all_clues_list(room_id)
+    from game.private_clues import clues_for_player
     mapping = CONNECTION_PLAYERS.get(room_id, {})
     for ws in list(CONNECTIONS.get(room_id, [])):
         conn = mapping.get(id(ws), {})
         player_id = str(conn.get("id") or "")
-        snapshot = build_snapshot(room, player_id, my_clues=clues)
+        snapshot = build_snapshot(room, player_id, my_clues=clues_for_player(room, player_id))
         try:
             await ws.send_text(json.dumps(wrap_event(room_id, snapshot)))
         except Exception:

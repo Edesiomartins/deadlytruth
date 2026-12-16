@@ -24,6 +24,7 @@ CANONICAL_EVENT_TYPES: frozenset[str] = frozenset(
         "time_out",
         "player_message",
         "pista",
+        "pista_privada",
         "caso",
         "players_update",
         "you_are_killer",

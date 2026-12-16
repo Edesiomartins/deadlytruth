@@ -25,6 +25,7 @@ EXPECTED_CANONICAL_TYPES = {
     "time_out",
     "player_message",
     "pista",
+    "pista_privada",
     "caso",
     "players_update",
     "you_are_killer",

@@ -7,8 +7,9 @@ import re
 import time
 
 from bot_memory import add_clue_to_bot, init_bot_memory, select_bot_kill_target
-from game.ai_text import BOT_PERSONALITIES, generate_case, get_active_ai_provider, is_openrouter_configured
+from game.ai_text import BOT_PERSONALITIES, get_active_ai_provider, is_openrouter_configured
 from game.bots import process_bot_turn
+from game.cases import mode_rules, opening_case_json, public_case_text, should_use_ai_case, to_public_case
 from game.messaging import broadcast, get_alive_players, normalize_players, send_private_to_player, set_phase
 from game.parsing import CaseData, extract_json_from_string
 from game.payloads import build_turn_start_payload
@@ -123,17 +124,24 @@ async def game_loop(room_id: str):
     )
     
     active_provider = get_active_ai_provider()
-    # Usa o provedor principal ativo para gerar o caso
+    rules = mode_rules(room.get("mode"))
+    room["mode"] = rules["mode"]
+    room["turn_timeout"] = rules["turn_timeout"]
+    room["max_rounds"] = rules["max_rounds"]
+    use_ai_case = should_use_ai_case(room)
     logger.info(
-        "Iniciando Motor Mestre (%s): room=%s cenario=%s nivel=%s jogadores=%s prompt=%s...",
-        active_provider, room_id, cenario_escolhido, nivel_escolhido,
-        num_jogadores, prompt_dinamico[:200],
+        "Caso de abertura: room=%s mode=%s ai=%s cenario=%s nivel=%s jogadores=%s",
+        room_id, rules["mode"], use_ai_case, cenario_escolhido, nivel_escolhido, num_jogadores,
     )
-    
+
     try:
-        # Chama o motor mestre para gerar o caso
-        logger.info(f"🔄 Chamando generate_case() para sala {room_id}...")
-        case_json = await generate_case(prompt_dinamico)
+        case_json = await opening_case_json(
+            room,
+            cenario=cenario_escolhido,
+            nivel=nivel_escolhido,
+            num_jogadores=num_jogadores,
+            prompt=prompt_dinamico if use_ai_case else "",
+        )
         
         if not case_json:
             raise ValueError("generate_case retornou None ou vazio")
@@ -207,11 +215,12 @@ async def game_loop(room_id: str):
     logger.info(f"✅ Caso parseado e validado para sala {room_id} (tipo: {type(case_data)}, case_id: {case_data.get('case_id', 'N/A')})")
     
     # Salva o resumo do caso no game_state (alinhado com a dinâmica: todos são suspeitos, um é assassino)
-    case_summary_text = json.dumps(case_data) if isinstance(case_data, dict) else str(case_data)
+    case_summary_text = public_case_text(case_data) if isinstance(case_data, dict) else str(case_data)
     set_case_summary(room_id, case_summary_text)
-    
-    # Extrai pistas básicas do texto do caso (linhas que contêm "pista:")
-    case_text = json.dumps(case_data) if isinstance(case_data, dict) else str(case_data)
+
+    # Só o caso público entra na lista compartilhada. O JSON completo contém
+    # pistas_iniciais, segredos e culpado_id.
+    case_text = public_case_text(case_data) if isinstance(case_data, dict) else str(case_data)
     for line in case_text.splitlines():
         if "pista:" in line.lower() or "pista" in line.lower():
             pista_extraida = line.strip()
@@ -290,7 +299,8 @@ async def game_loop(room_id: str):
         }
     
     # SALVAR NA SALA (Importante para quem entrar depois)
-    room["case"] = case_data 
+    room["case_source"] = case_data
+    room["case"] = to_public_case(case_data) 
 
     # Atualiza o game_state com o resumo formatado do caso
     case_summary = f"{case_data.get('descricao', '')} {case_data.get('historia', '')}"
@@ -300,7 +310,7 @@ async def game_loop(room_id: str):
     # IMPORTANTE: Envia como string JSON para o handler "caso" no frontend
     await broadcast(room_id, {
         "type": "caso",
-        "text": json.dumps(case_data)  # Envia como JSON string do objeto processado
+        "text": json.dumps(room.get("case") or to_public_case(case_data))
     })
     
     # Log para debug
@@ -319,6 +329,9 @@ async def game_loop(room_id: str):
             "text": evidencia
         })
     
+    from game.private_clues import deliver_private_clues
+    await deliver_private_clues(room_id)
+
     # Envia pistas extraídas automaticamente e propaga para bots
     for pista in frases_importantes:
         for p in participantes:
@@ -365,13 +378,17 @@ async def game_loop(room_id: str):
     
     # ✅ Enviar game_start no formato plano unificado (v1)
     game_start_payload = build_game_start_payload(
-        case=case_data,
+        case=room["case"],
         players=participantes,
         current_turn_player_id=str(get_current_turn(room_id) or ""),
         phase="intro",
-        game_duration_minutes=120,
+        game_duration_minutes=max(1, int(rules["game_max_duration"] // 60)),
         late_join=False,
     )
+    game_start_payload["mode"] = rules["mode"]
+    game_start_payload["turn_timeout"] = rules["turn_timeout"]
+    from game.investigation import places_for_snapshot
+    game_start_payload["comodos"] = places_for_snapshot(room)
     
     logger.info(f"📤 Enviando game_start para {len(participantes)} jogadores em {room_id}")
     await broadcast(room_id, game_start_payload)
@@ -382,8 +399,8 @@ async def game_loop(room_id: str):
     # 2. Inicia a sequência de turnos com controle de tempo
     game_start_time = time.time()
     game_min_duration = 0
-    game_max_duration = 120 * 60  # 120 minutos em segundos
-    turn_timeout = 60  # 1 minuto por turno
+    game_max_duration = rules["game_max_duration"]
+    turn_timeout = rules["turn_timeout"]
     
     room["game_start_time"] = game_start_time
     room["game_min_duration"] = game_min_duration
@@ -402,7 +419,7 @@ async def game_loop(room_id: str):
                 "type": "game_end",
                 "winner": "tempo_esgotado",
                 "winner_name": "Tempo máximo atingido",
-                "reason": "O jogo atingiu o tempo máximo de 120 minutos."
+                "reason": f"O jogo atingiu o tempo máximo de {int(game_max_duration // 60)} minutos."
             })
             room["game_active"] = False
             break
@@ -427,8 +444,20 @@ async def game_loop(room_id: str):
             continue
             
         # Nova rodada também quando o índice 0 está morto e a fila volta antes dele.
-        if opens_new_round(last_played_index, idx):
-            room["round_number"] = int(room.get("round_number") or 0) + 1
+        round_started = opens_new_round(last_played_index, idx)
+        if round_started:
+            next_round = int(room.get("round_number") or 0) + 1
+            max_rounds = room.get("max_rounds")
+            if max_rounds and next_round > int(max_rounds):
+                await broadcast(room_id, {
+                    "type": "game_end",
+                    "winner": "rodadas",
+                    "winner_name": "Limite de rodadas",
+                    "reason": f"A partida relâmpago terminou após {max_rounds} rodadas.",
+                })
+                room["game_active"] = False
+                break
+            room["round_number"] = next_round
             room["kills_this_round"] = 0
         last_played_index = idx
 
@@ -467,6 +496,9 @@ async def game_loop(room_id: str):
             is_bot=is_bot,
             is_killer=is_killer,
         )
+        if round_started:
+            from game.investigation import places_for_snapshot
+            turn_payload["comodos"] = places_for_snapshot(room)
         
         logger.info(f"📤 Enviando turn_start: turnoAtual={turn_payload['turnoAtual']}, player={player_name}")
         logger.info(f"[TURN] room={room_id} player_id={player_identifier} name={player_name}")

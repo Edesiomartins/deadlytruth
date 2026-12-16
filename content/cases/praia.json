@@ -1,0 +1,105 @@
+{
+  "case_id": "PR-01",
+  "nivel": "Iniciante",
+  "cenario": "Praia",
+  "descricao": "A maré cobriu as pegadas antes da primeira testemunha.",
+  "historia": "Na praia, o farol piscou três vezes e o barco menor voltou vazio. O arpão do depósito não estava no gancho.",
+  "culpado_id": 3,
+  "jogadores": [
+    {
+      "id": 1,
+      "nome": "Nora Voss",
+      "ocupacao": "Recepcionista",
+      "segredo": "Devia dinheiro ao morto."
+    },
+    {
+      "id": 2,
+      "nome": "Ivo Leme",
+      "ocupacao": "Crupiê",
+      "segredo": "Viu a arma e calou."
+    },
+    {
+      "id": 3,
+      "nome": "Celia Brant",
+      "ocupacao": "Violinista",
+      "segredo": "Trocaram a chave do quarto."
+    },
+    {
+      "id": 4,
+      "nome": "Rui Palma",
+      "ocupacao": "Jardineiro",
+      "segredo": "Mentiu sobre a hora."
+    },
+    {
+      "id": 5,
+      "nome": "Dalia Kurtz",
+      "ocupacao": "Crítico",
+      "segredo": "Guardou uma carta."
+    },
+    {
+      "id": 6,
+      "nome": "Heitor Vale",
+      "ocupacao": "Herdeira",
+      "segredo": "Ouviu a briga."
+    },
+    {
+      "id": 7,
+      "nome": "Maya Luz",
+      "ocupacao": "Médico",
+      "segredo": "Sumiu com um recibo."
+    },
+    {
+      "id": 8,
+      "nome": "Otto Freire",
+      "ocupacao": "Camareira",
+      "segredo": "Conhecia o cofre."
+    },
+    {
+      "id": 9,
+      "nome": "Lina Costa",
+      "ocupacao": "Guarda",
+      "segredo": "Estava no lugar errado."
+    },
+    {
+      "id": 10,
+      "nome": "Bento Ruiz",
+      "ocupacao": "Pianista",
+      "segredo": "Prometeu silêncio."
+    }
+  ],
+  "pistas_iniciais": [
+    "Pista 1 de Praia: detalhe 1 que não entrega o culpado da sessão.",
+    "Pista 2 de Praia: detalhe 2 que não entrega o culpado da sessão.",
+    "Pista 3 de Praia: detalhe 3 que não entrega o culpado da sessão.",
+    "Pista 4 de Praia: detalhe 4 que não entrega o culpado da sessão.",
+    "Pista 5 de Praia: detalhe 5 que não entrega o culpado da sessão.",
+    "Pista 6 de Praia: detalhe 6 que não entrega o culpado da sessão.",
+    "Pista 7 de Praia: detalhe 7 que não entrega o culpado da sessão.",
+    "Pista 8 de Praia: detalhe 8 que não entrega o culpado da sessão.",
+    "Pista 9 de Praia: detalhe 9 que não entrega o culpado da sessão.",
+    "Pista 10 de Praia: detalhe 10 que não entrega o culpado da sessão."
+  ],
+  "local_corpo": "Casa de barcos",
+  "arma_crime": "Arpão curto",
+  "suspeitos": [
+    "Nora",
+    "Ivo",
+    "Celia",
+    "Rui",
+    "Dalia",
+    "Heitor"
+  ],
+  "evidencias": [
+    "Marca perto de Casa de barcos.",
+    "Fragmento ligado à arpão curto."
+  ],
+  "timeline": [
+    "22h10: as luzes caem.",
+    "22h18: o corpo é achado.",
+    "22h30: a sala é fechada."
+  ],
+  "hipoteses_iniciais": [
+    "Foi alguém que já estava no prédio.",
+    "A arma saiu do próprio cenário."
+  ]
+}

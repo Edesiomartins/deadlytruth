@@ -21,6 +21,9 @@ function GameRoom() {
     const [players, setPlayers] = useState([]);
     const [caso, setCaso] = useState(null);
     const [pistas, setPistas] = useState([]);
+    const [myClues, setMyClues] = useState([]);
+    const [shareTarget, setShareTarget] = useState("todos");
+    const [comodos, setComodos] = useState([]);
     const [messages, setMessages] = useState([]);
     const [messageInput, setMessageInput] = useState("");
     const [gameState, setGameState] = useState("lobby");
@@ -152,6 +155,9 @@ function GameRoom() {
                 }
                 
                 setSystemMessage(message.message || "🎭 O MESTRE ANUNCIA: O mistério começou!");
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
+                }
                 break;
             
             case "turn_start":
@@ -163,6 +169,9 @@ function GameRoom() {
                 if (!subphase) {
                     setActiveAccusation(null);
                     setVotingActive(false);
+                }
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
                 }
                 }
                 
@@ -220,6 +229,9 @@ function GameRoom() {
                 break;
 
             case "player_message":
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
+                }
                 console.log("💬 Mensagem:", message.player || message.player_id, message.message || message.content);
                 setMessages(prev => [...prev, {
                     id: messageId,
@@ -232,6 +244,12 @@ function GameRoom() {
                 }]);
                 break;
             
+            case "pista_privada":
+                if (message.text) {
+                    setMyClues((prev) => prev.includes(message.text) ? prev : [...prev, message.text]);
+                }
+                break;
+
             case "pista":
                 console.log("🔍 Pista:", message.text);
                 setPistas(prev => [...prev, message.text]);
@@ -342,8 +360,11 @@ function GameRoom() {
                 if (message.case && typeof message.case === "object") {
                     setCaso(message.case);
                 }
-                if (Array.isArray(message.my_clues) && message.my_clues.length) {
-                    setPistas(message.my_clues);
+                if (Array.isArray(message.my_clues)) {
+                    setMyClues(message.my_clues);
+                }
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
                 }
                 if (typeof message.you_are_killer === "boolean") {
                     setIsKiller(message.you_are_killer);
@@ -843,6 +864,71 @@ function GameRoom() {
                         </div>
                     )}
                     
+                    {comodos.length > 0 && (
+                        <div className="p-4 border-b border-accentRed/30">
+                            <h3 className="text-sm font-bold text-accentRed/70 uppercase tracking-wider font-roboto mb-3">
+                                Cômodos
+                            </h3>
+                            <div className="flex flex-wrap gap-2">
+                                {comodos.map((place) => (
+                                    <button
+                                        key={place.id}
+                                        type="button"
+                                        disabled={!isMyTurn || gameState !== "turn" || actionsLocked || place.investigated}
+                                        onClick={() => sendCommand({ type: "investigar", comodo: place.id })}
+                                        className={`px-2 py-1 rounded border text-xs font-roboto ${place.investigated ? "border-white/20 text-white/40 line-through" : "border-accentRed/40 text-accentRed"} disabled:opacity-50`}
+                                    >
+                                        {place.nome}
+                                    </button>
+                                ))}
+                            </div>
+                            {!(isMyTurn && gameState === "turn") && (
+                                <p className="mt-2 text-[10px] text-offWhite/50 font-roboto">Investigar só no seu turno e consome a vez.</p>
+                            )}
+                        </div>
+                    )}
+
+                    <div className="p-4 border-b border-accentRed/30">
+                        <h3 className="text-sm font-bold text-accentRed/70 uppercase tracking-wider font-roboto mb-3">
+                            Minhas pistas
+                        </h3>
+                        {myClues.length === 0 ? (
+                            <p className="text-xs text-offWhite/60 font-roboto">Nenhuma pista privada ainda.</p>
+                        ) : (
+                            <ul className="space-y-3">
+                                {myClues.map((clue) => (
+                                    <li key={clue} className="text-xs text-offWhite/80 font-roboto">
+                                        <p>{clue}</p>
+                                        {isMyTurn && gameState === "turn" && !actionsLocked && (
+                                            <div className="mt-2 flex gap-2">
+                                                <select
+                                                    value={shareTarget}
+                                                    onChange={(event) => setShareTarget(event.target.value)}
+                                                    className="flex-1 bg-darkGray/80 border border-accentRed/30 rounded px-2 py-1 text-xs text-white"
+                                                >
+                                                    <option value="todos">Todos</option>
+                                                    {players.filter((player) => String(player.id) !== String(myPlayerId) && player.status !== "dead").map((player) => (
+                                                        <option key={player.id} value={player.id}>{player.name}</option>
+                                                    ))}
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => sendCommand({ type: "compartilhar_pista", text: clue, target: shareTarget })}
+                                                    className="px-2 py-1 rounded bg-primaryRed/60 text-white"
+                                                >
+                                                    Compartilhar
+                                                </button>
+                                            </div>
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        {!(isMyTurn && gameState === "turn") && myClues.length > 0 && (
+                            <p className="mt-2 text-[10px] text-offWhite/50 font-roboto">Compartilhar só no seu turno.</p>
+                        )}
+                    </div>
+
                     {/* Exibe pistas descobertas */}
                     {pistas.length > 0 && (
                         <div className="p-4 border-b border-accentRed/30">
