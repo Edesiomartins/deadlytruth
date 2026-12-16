@@ -15,12 +15,15 @@ function GameRoom() {
     const { connected, status, send, subscribe } = useGameSocket();
     
     // ✅ ESTADO DO JOGO
-    const [myPlayerId, setMyPlayerId] = useState(null);  // ID numérico (1, 2, 3)
+    const [myPlayerId, setMyPlayerId] = useState(null);  // player_id oficial (string estável)
     const [myPlayerName, setMyPlayerName] = useState(null);  // Nome do jogador
     const [currentTurnPlayerId, setCurrentTurnPlayerId] = useState(null);
     const [players, setPlayers] = useState([]);
     const [caso, setCaso] = useState(null);
     const [pistas, setPistas] = useState([]);
+    const [myClues, setMyClues] = useState([]);
+    const [shareTarget, setShareTarget] = useState("todos");
+    const [comodos, setComodos] = useState([]);
     const [messages, setMessages] = useState([]);
     const [messageInput, setMessageInput] = useState("");
     const [gameState, setGameState] = useState("lobby");
@@ -93,16 +96,9 @@ function GameRoom() {
         switch (message.type) {
             case "hello":
                 console.log("👋 Conectado à sala", message);
-                // ✅ CORREÇÃO: Extrair player_id NUMÉRICO do payload
-                if (message.payload?.player_id) {
-                    // player_id agora é numérico (1, 2, 3, ...)
-                    setMyPlayerId(String(message.payload.player_id));
-                    console.log("✅ Seu ID numérico:", message.payload.player_id);
-                }
-                // Também pode vir diretamente
-                if (message.player_id) {
-                    setMyPlayerId(String(message.player_id));
-                    console.log("✅ Seu ID (direto):", message.player_id);
+                const officialId = message.player_id ?? message.payload?.player_id;
+                if (officialId !== undefined && officialId !== null && officialId !== "") {
+                    setMyPlayerId(String(officialId));
                 }
                 // ✅ Salvar também o nome do jogador
                 if (message.payload?.player_name) {
@@ -119,9 +115,9 @@ function GameRoom() {
                 if (message.case || message.payload?.case) {
                     setCaso(message.case || message.payload.case);
                 }
-                // O current_turn legado é um índice, não um ID de jogador.
-                if (message.current_turn_player_id) {
-                    setCurrentTurnPlayerId(String(message.current_turn_player_id));
+                const helloTurnId = message.current_turn_player_id || message.payload?.current_turn_player_id;
+                if (helloTurnId) {
+                    setCurrentTurnPlayerId(String(helloTurnId));
                 }
                 break;
 
@@ -159,13 +155,25 @@ function GameRoom() {
                 }
                 
                 setSystemMessage(message.message || "🎭 O MESTRE ANUNCIA: O mistério começou!");
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
+                }
                 break;
             
             case "turn_start":
                 console.log("🎯 Novo turno:", message.player_name);
-                setGameState(message.phase || "turn");
-                setActiveAccusation(null);
-                setVotingActive(false);
+                {
+                const nextPhase = message.phase || "turn";
+                const subphase = nextPhase === "defense" || nextPhase === "voting" || nextPhase === "interrogation";
+                setGameState(nextPhase);
+                if (!subphase) {
+                    setActiveAccusation(null);
+                    setVotingActive(false);
+                }
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
+                }
+                }
                 
                 // ✅ CRÍTICO: Usar player_id, não turnoAtual
                 const newTurnoId = String(message.player_id || message.turnoAtual || message.player_identifier || "");
@@ -221,6 +229,9 @@ function GameRoom() {
                 break;
 
             case "player_message":
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
+                }
                 console.log("💬 Mensagem:", message.player || message.player_id, message.message || message.content);
                 setMessages(prev => [...prev, {
                     id: messageId,
@@ -233,6 +244,12 @@ function GameRoom() {
                 }]);
                 break;
             
+            case "pista_privada":
+                if (message.text) {
+                    setMyClues((prev) => prev.includes(message.text) ? prev : [...prev, message.text]);
+                }
+                break;
+
             case "pista":
                 console.log("🔍 Pista:", message.text);
                 setPistas(prev => [...prev, message.text]);
@@ -305,6 +322,9 @@ function GameRoom() {
                 break;
             
             case "time_update":
+                if (message.phase === "defense" || message.phase === "voting" || message.phase === "interrogation") {
+                    setGameState(message.phase);
+                }
                 if (message.turn_time_remaining !== undefined) {
                     setTurnTimeRemaining(message.turn_time_remaining);
                 }
@@ -316,30 +336,73 @@ function GameRoom() {
                 }
                 break;
 
-            case "snapshot":
-                setGameState(message.phase || "turn");
-                setVotingActive(message.phase === "voting");
-                if (message.current_turn_player_id !== undefined) {
-                    setCurrentTurnPlayerId(String(message.current_turn_player_id ?? ""));
+            case "snapshot": {
+                // Campo ausente não apaga o que a tela já mostrou (lista, caso, pistas).
+                if (message.phase) {
+                    setGameState(message.phase);
+                }
+                if (message.phase === "voting") {
+                    setVotingActive(true);
+                } else if (message.phase === "defense" || message.phase === "turn" || message.phase === "ended") {
+                    setVotingActive(message.phase === "voting");
+                }
+                if (message.current_turn_player_id !== undefined && message.current_turn_player_id !== null && message.current_turn_player_id !== "") {
+                    const turnId = String(message.current_turn_player_id);
+                    setCurrentTurnPlayerId(turnId);
+                    if (Array.isArray(message.players)) {
+                        const current = normalizePlayers(message.players).find((player) => player.id === turnId);
+                        if (current?.name) setCurrentPlayerName(current.name);
+                    }
                 }
                 if (Array.isArray(message.players)) {
                     setPlayers(normalizePlayers(message.players));
                 }
-                if (message.active_accusation !== undefined) {
-                    setActiveAccusation(message.active_accusation);
-                    setAccusedPlayerName(String(message.active_accusation?.accused_id ?? ""));
-                    setAccuserPlayerName(String(message.active_accusation?.accuser_id ?? ""));
+                if (message.case && typeof message.case === "object") {
+                    setCaso(message.case);
                 }
-                if (message.active_interrogation !== undefined) {
-                    setActiveInterrogation(message.active_interrogation ? {
+                if (Array.isArray(message.my_clues)) {
+                    setMyClues(message.my_clues);
+                }
+                if (Array.isArray(message.comodos)) {
+                    setComodos(message.comodos);
+                }
+                if (typeof message.you_are_killer === "boolean") {
+                    setIsKiller(message.you_are_killer);
+                }
+                if (message.deadlines && typeof message.deadlines === "object") {
+                    if (message.deadlines.turn_time_remaining != null) {
+                        setTurnTimeRemaining(message.deadlines.turn_time_remaining);
+                    }
+                    if (message.deadlines.game_time_remaining != null) {
+                        setGameTimeRemaining(message.deadlines.game_time_remaining);
+                    }
+                }
+                if (message.active_accusation) {
+                    setActiveAccusation(message.active_accusation);
+                    setAccusedPlayerName(String(message.active_accusation.accused_id ?? ""));
+                    setAccuserPlayerName(String(message.active_accusation.accuser_id ?? ""));
+                } else if (message.active_accusation === null) {
+                    setActiveAccusation(null);
+                    setAccusedPlayerName("");
+                    setAccuserPlayerName("");
+                }
+                if (message.active_interrogation) {
+                    setActiveInterrogation({
                         interrogator: message.active_interrogation.interrogator_id,
                         target: message.active_interrogation.target_id,
                         question: message.active_interrogation.question,
-                    } : null);
+                    });
+                } else if (message.active_interrogation === null) {
+                    setActiveInterrogation(null);
                 }
                 break;
+            }
 
             case "interrogation_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("interrogation");
                 setActiveInterrogation({
                     interrogator: message.interrogator_id,
@@ -375,6 +438,10 @@ function GameRoom() {
                 break;
 
             case "accusation_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("defense");
                 setVotingActive(false);
                 setHasVoted(false);
@@ -389,6 +456,10 @@ function GameRoom() {
                 break;
 
             case "voting_started":
+                if (turnTimerRef.current) {
+                    clearInterval(turnTimerRef.current);
+                    turnTimerRef.current = null;
+                }
                 setGameState("voting");
                 setVotingActive(true);
                 setHasVoted(false);
@@ -793,6 +864,71 @@ function GameRoom() {
                         </div>
                     )}
                     
+                    {comodos.length > 0 && (
+                        <div className="p-4 border-b border-accentRed/30">
+                            <h3 className="text-sm font-bold text-accentRed/70 uppercase tracking-wider font-roboto mb-3">
+                                Cômodos
+                            </h3>
+                            <div className="flex flex-wrap gap-2">
+                                {comodos.map((place) => (
+                                    <button
+                                        key={place.id}
+                                        type="button"
+                                        disabled={!isMyTurn || gameState !== "turn" || actionsLocked || place.investigated}
+                                        onClick={() => sendCommand({ type: "investigar", comodo: place.id })}
+                                        className={`px-2 py-1 rounded border text-xs font-roboto ${place.investigated ? "border-white/20 text-white/40 line-through" : "border-accentRed/40 text-accentRed"} disabled:opacity-50`}
+                                    >
+                                        {place.nome}
+                                    </button>
+                                ))}
+                            </div>
+                            {!(isMyTurn && gameState === "turn") && (
+                                <p className="mt-2 text-[10px] text-offWhite/50 font-roboto">Investigar só no seu turno e consome a vez.</p>
+                            )}
+                        </div>
+                    )}
+
+                    <div className="p-4 border-b border-accentRed/30">
+                        <h3 className="text-sm font-bold text-accentRed/70 uppercase tracking-wider font-roboto mb-3">
+                            Minhas pistas
+                        </h3>
+                        {myClues.length === 0 ? (
+                            <p className="text-xs text-offWhite/60 font-roboto">Nenhuma pista privada ainda.</p>
+                        ) : (
+                            <ul className="space-y-3">
+                                {myClues.map((clue) => (
+                                    <li key={clue} className="text-xs text-offWhite/80 font-roboto">
+                                        <p>{clue}</p>
+                                        {isMyTurn && gameState === "turn" && !actionsLocked && (
+                                            <div className="mt-2 flex gap-2">
+                                                <select
+                                                    value={shareTarget}
+                                                    onChange={(event) => setShareTarget(event.target.value)}
+                                                    className="flex-1 bg-darkGray/80 border border-accentRed/30 rounded px-2 py-1 text-xs text-white"
+                                                >
+                                                    <option value="todos">Todos</option>
+                                                    {players.filter((player) => String(player.id) !== String(myPlayerId) && player.status !== "dead").map((player) => (
+                                                        <option key={player.id} value={player.id}>{player.name}</option>
+                                                    ))}
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => sendCommand({ type: "compartilhar_pista", text: clue, target: shareTarget })}
+                                                    className="px-2 py-1 rounded bg-primaryRed/60 text-white"
+                                                >
+                                                    Compartilhar
+                                                </button>
+                                            </div>
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        {!(isMyTurn && gameState === "turn") && myClues.length > 0 && (
+                            <p className="mt-2 text-[10px] text-offWhite/50 font-roboto">Compartilhar só no seu turno.</p>
+                        )}
+                    </div>
+
                     {/* Exibe pistas descobertas */}
                     {pistas.length > 0 && (
                         <div className="p-4 border-b border-accentRed/30">

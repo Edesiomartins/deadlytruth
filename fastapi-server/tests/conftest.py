@@ -89,6 +89,9 @@ def fake_ai_provider(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     monkeypatch.setattr(openrouter_client, "call_openrouter", _fake_call_openrouter)
 
+    if "game.ai_text" in sys.modules:
+        monkeypatch.setattr(sys.modules["game.ai_text"], "call_openrouter", _fake_call_openrouter)
+
     if "main" in sys.modules:
         main_module = sys.modules["main"]
         if hasattr(main_module, "call_openrouter"):

@@ -1,0 +1,95 @@
+{
+  "cenario": "Hotel-Cassino",
+  "comodos": [
+    {
+      "id": "salao",
+      "nome": "Salão",
+      "pistas": [
+        {
+          "text": "O salão ainda cheira à bebida derramada na hora da queda.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "cassino",
+      "nome": "Cassino",
+      "pistas": [
+        {
+          "text": "Uma ficha rachada ficou presa sob a roleta.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "cofre",
+      "nome": "Cofre",
+      "pistas": [
+        {
+          "text": "O cofre foi aberto com a chave que sumiu do morto.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "suite",
+      "nome": "Suíte",
+      "pistas": [
+        {
+          "text": "A suíte do morto estava trancada por dentro.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    },
+    {
+      "id": "cozinha",
+      "nome": "Cozinha",
+      "pistas": [
+        {
+          "text": "A cozinha guardava uma luva molhada de óleo.",
+          "kind": "verdadeira"
+        },
+        {
+          "text": "Alguém jura ter visto um estranho, mas o relato muda de minuto em minuto.",
+          "kind": "falsa"
+        },
+        {
+          "text": "Um copo quebrado no canto não se liga à arma nem à hora da morte.",
+          "kind": "ruido"
+        }
+      ]
+    }
+  ]
+}
